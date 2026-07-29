@@ -17,7 +17,10 @@ Using the same piece multiple times in a turn costs ×2, ×3… Turn ends automa
 
 ## Dev
 
+Requires Node 24 ([nvm](https://github.com/nvm-sh/nvm) recommended).
+
 ```bash
+nvm use
 npm install
 npm run dev    # localhost:5173
 npm test
