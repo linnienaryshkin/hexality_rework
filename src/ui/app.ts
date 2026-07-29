@@ -1,11 +1,17 @@
-import { createInitialState, endTurn } from "../engine/game";
+import { createInitialState, endTurn, applyAction } from "../engine/game";
 import { GameState } from "../engine/state";
 import { renderBoard, renderHUD, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
+import { pickAction, Difficulty } from "../ai/greedy";
+
+// Per-player AI flags and difficulty: index 0 = Kingdom (purple), index 1 = Dominion (orange)
+const aiEnabled: [boolean, boolean]       = [false, true];
+const aiDifficulty: [Difficulty, Difficulty] = ["easy", "easy"];
 
 let gameState: GameState = createInitialState();
 let inputState: InputState = createInputState();
 let prevState: GameState | undefined;
+let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 
 // --- Auto-end-turn timer ---
 // Fires 3 s after energy hits 0. Cancelled if player manually ends turn or spends energy.
@@ -18,6 +24,23 @@ function clearAutoEnd() {
   if (countdown)    { clearInterval(countdown);    countdown = null; }
   countdownSecsLeft = 0;
   renderHUD(hud, gameState, null);
+}
+
+// --- AI ---
+
+function scheduleAIStep() {
+  if (aiThinkTimer) return;
+  aiThinkTimer = setTimeout(() => {
+    aiThinkTimer = null;
+    const p = gameState.currentPlayer;
+    if (!aiEnabled[p] || gameState.winner !== null) return;
+
+    const action = pickAction(gameState, p, aiDifficulty[p]);
+    onChange(applyAction(gameState, action), createInputState());
+    if (action.kind !== "end-turn" && gameState.winner === null) {
+      scheduleAIStep();
+    }
+  }, 450);
 }
 
 function startAutoEnd() {
@@ -50,9 +73,19 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true) 
   inputState = newInput;
   render();
 
-  // Only re-evaluate the timer when the engine state actually mutated
   if (gameChanged) {
-    if (gameState.winner === null && gameState.energy[gameState.currentPlayer] === 0) {
+    if (gameState.winner !== null) {
+      clearAutoEnd();
+      return;
+    }
+
+    if (aiEnabled[gameState.currentPlayer]) {
+      clearAutoEnd();
+      scheduleAIStep();
+      return;
+    }
+
+    if (gameState.energy[gameState.currentPlayer] === 0) {
       startAutoEnd();
     } else {
       clearAutoEnd();
@@ -106,7 +139,7 @@ controls.style.cssText = "margin-top:14px; display:flex; gap:12px; align-items:c
 document.body.appendChild(controls);
 
 const endTurnBtn = document.createElement("button");
-endTurnBtn.textContent = "⏭ End Turn";
+endTurnBtn.textContent = "⏭ End Turn [Space]";
 endTurnBtn.style.cssText =
   "padding:8px 24px; background:#3a2005; color:#f5c842; border:1px solid #f5c842; border-radius:4px; font-size:.9rem; cursor:pointer; font-family:inherit;";
 endTurnBtn.addEventListener("click", () => {
@@ -122,6 +155,7 @@ restartBtn.textContent = "↺ New Game";
 restartBtn.style.cssText =
   "padding:8px 24px; background:#2a1a0a; color:#e8d5b0; border:1px solid #6b4c2a; border-radius:4px; font-size:.9rem; cursor:pointer; font-family:inherit;";
 restartBtn.addEventListener("click", () => {
+  if (aiThinkTimer) { clearTimeout(aiThinkTimer); aiThinkTimer = null; }
   clearAutoEnd();
   resetBoardCache();
   svg.innerHTML = "";
@@ -129,6 +163,60 @@ restartBtn.addEventListener("click", () => {
   onChange(createInitialState(), createInputState());
 });
 controls.appendChild(restartBtn);
+
+function makeAIControls(player: 0 | 1, label: string, color: string) {
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:flex; flex-direction:column; align-items:center; gap:4px;";
+
+  const btn = document.createElement("button");
+  btn.style.cssText =
+    `padding:6px 12px; background:#2a1a0a; color:${color}; border:1px solid ${color}; border-radius:4px; font-size:.82rem; cursor:pointer; font-family:inherit; width:100%;`;
+
+  function refreshBtn() {
+    btn.textContent = `🤖 ${label}: ${aiEnabled[player] ? "ON" : "OFF"}`;
+    btn.style.opacity = aiEnabled[player] ? "1" : "0.45";
+  }
+  btn.addEventListener("click", () => {
+    aiEnabled[player] = !aiEnabled[player];
+    refreshBtn();
+    if (aiEnabled[player] && gameState.currentPlayer === player && gameState.winner === null) {
+      scheduleAIStep();
+    }
+  });
+  refreshBtn();
+  wrap.appendChild(btn);
+
+  const difficulties: Difficulty[] = ["easy", "medium", "hard"];
+  const diffWrap = document.createElement("div");
+  diffWrap.style.cssText = "display:flex; gap:3px;";
+
+  for (const d of difficulties) {
+    const db = document.createElement("button");
+    db.textContent = d;
+    db.style.cssText =
+      `padding:3px 8px; background:#2a1a0a; color:${color}; border:1px solid ${color}; border-radius:3px; font-size:.72rem; cursor:pointer; font-family:inherit; text-transform:capitalize;`;
+    function refreshDiff() {
+      db.style.opacity   = aiDifficulty[player] === d ? "1"    : "0.35";
+      db.style.fontWeight = aiDifficulty[player] === d ? "bold" : "normal";
+    }
+    db.addEventListener("click", () => {
+      aiDifficulty[player] = d;
+      diffWrap.querySelectorAll("button").forEach((b, i) => {
+        const dd = difficulties[i];
+        (b as HTMLButtonElement).style.opacity    = dd === d ? "1"    : "0.35";
+        (b as HTMLButtonElement).style.fontWeight = dd === d ? "bold" : "normal";
+      });
+    });
+    refreshDiff();
+    diffWrap.appendChild(db);
+  }
+
+  wrap.appendChild(diffWrap);
+  return wrap;
+}
+
+controls.appendChild(makeAIControls(0, "⚜️ Kingdom", "#b07aff"));
+controls.appendChild(makeAIControls(1, "☠️ Dominion", "#ff8c42"));
 
 const winBanner = document.createElement("div");
 winBanner.style.cssText =
@@ -152,5 +240,9 @@ legend.innerHTML = `
 document.body.appendChild(legend);
 
 attachInput(svg, getGame, getInput, onChange);
+
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !e.repeat) { e.preventDefault(); doEndTurn(); }
+});
 
 render();

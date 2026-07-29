@@ -291,10 +291,14 @@ export function renderHUD(container: HTMLElement, state: GameState, countdown: n
   const maxEnergy = state.maxEnergy[p];
   const playerLabel = p === 0 ? "⚜️ Kingdom" : "☠️ Dominion";
   const color = COLORS.pieceStroke[p];
-  const mana = "🔵".repeat(energy) + "⚫".repeat(maxEnergy - energy);
+  const MAX_MANA = 10;
+  const mana =
+    "🔵".repeat(energy) +
+    "⚫".repeat(maxEnergy - energy) +
+    `<span style="opacity:0.25">${"🔵".repeat(MAX_MANA - maxEnergy)}</span>`;
   const timerPart = countdown !== null
     ? `&nbsp;·&nbsp;<span style="color:#ff6b35; font-style:italic;">⏳ ${countdown}s</span>`
-    : "";
+    : `&nbsp;·&nbsp;<span style="color:#4a3a2a;">⏳ 3s</span>`;
 
   container.innerHTML = `
     <span style="color:${color}; font-weight:bold">${playerLabel}</span>
