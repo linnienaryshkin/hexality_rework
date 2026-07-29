@@ -1,8 +1,40 @@
 import { createInitialState, endTurn, applyAction } from "../engine/game";
+import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
 import { renderBoard, renderHUD, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
+
+const PIECE_ICON: Record<string, string> = {
+  pawn: "⚔️", scout: "🐴", warden: "🏹", king: "👑",
+};
+const PLAYER_LABEL = ["Kingdom", "Dominion"];
+const PLAYER_COLOR = ["#b07aff", "#ff8c42"];
+
+function describeAction(before: GameState, after: GameState, action: Action): string {
+  const p = before.currentPlayer;
+  const color = PLAYER_COLOR[p];
+  const who = `<span style="color:${color}">${PLAYER_LABEL[p]}</span>`;
+
+  if (action.kind === "end-turn") {
+    return `${who} ended their turn`;
+  }
+
+  const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
+  const pieceIcon = fromPiece ? PIECE_ICON[fromPiece.type] : "?";
+  const toKey = `${action.to.q},${action.to.r}`;
+
+  if (action.kind === "move") {
+    if (after.winner === p) return `${who} ${pieceIcon} rescued the King! 🎉`;
+    return `${who} ${pieceIcon} moved`;
+  }
+
+  // attack
+  const killedPiece = before.board.get(toKey);
+  const killedIcon = killedPiece ? PIECE_ICON[killedPiece.type] : "?";
+  if (after.winner === p) return `${who} ${pieceIcon} destroyed last enemy — annihilation! 💀`;
+  return `${who} ${pieceIcon} attacked ${killedIcon}`;
+}
 
 // Per-player AI flags and difficulty: index 0 = Kingdom (purple), index 1 = Dominion (orange)
 const aiEnabled: [boolean, boolean]       = [false, true];
@@ -11,6 +43,7 @@ const aiDifficulty: [Difficulty, Difficulty] = ["easy", "easy"];
 let gameState: GameState = createInitialState();
 let inputState: InputState = createInputState();
 let prevState: GameState | undefined;
+let lastAction: Action | null = null;
 let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 
 // --- Auto-end-turn timer ---
@@ -36,6 +69,7 @@ function scheduleAIStep() {
     if (!aiEnabled[p] || gameState.winner !== null) return;
 
     const action = pickAction(gameState, p, aiDifficulty[p]);
+    lastAction = action;
     onChange(applyAction(gameState, action), createInputState());
     if (action.kind !== "end-turn" && gameState.winner === null) {
       scheduleAIStep();
@@ -61,17 +95,27 @@ function startAutoEnd() {
 
 function doEndTurn() {
   clearAutoEnd();
+  lastAction = { kind: "end-turn", to: { q: 0, r: 0 } };
   onChange(endTurn(gameState), createInputState());
 }
 
 function getGame() { return gameState; }
 function getInput() { return inputState; }
 
-function onChange(newGame: GameState, newInput: InputState, gameChanged = true) {
+function onChange(newGame: GameState, newInput: InputState, gameChanged = true, action?: Action) {
+  if (action) lastAction = action;
   prevState = gameState;
   gameState = newGame;
   inputState = newInput;
   render();
+
+  if (gameChanged && lastAction && prevState) {
+    const p = prevState.currentPlayer;
+    const desc = describeAction(prevState, gameState, lastAction);
+    const isEvent = gameState.winner !== null;
+    appendLog(desc, p, isEvent);
+    lastAction = null;
+  }
 
   if (gameChanged) {
     if (gameState.winner !== null) {
@@ -107,41 +151,55 @@ function render() {
       : `☠️ <strong>Dominion</strong> prevails — the king is free!`;
     winBanner.style.display = "block";
   } else {
-    winBanner.style.display = "none";
+    winBanner.style.display = "";
   }
 }
 
 // --- DOM setup ---
 
-document.body.style.cssText =
-  "margin:0; background:#1a0e05; color:#e8d5b0; font-family:'Georgia',serif; display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:16px; box-sizing:border-box;";
+// ── Two-column wrapper ─────────────────────────────────────────────────────
+const layout = document.createElement("div");
+layout.className = "layout";
+document.body.appendChild(layout);
 
-const title = document.createElement("h1");
-title.textContent = "⚔ Hexality ⚔";
-title.style.cssText = "margin:0 0 4px; font-size:1.6rem; letter-spacing:.12em; color:#f5c842; text-shadow: 0 0 12px #f5c84266;";
-document.body.appendChild(title);
+// ── Sidebar — appended first so it appears on the left ────────────────────
+const sidebar = document.createElement("div");
+sidebar.className = "sidebar";
+layout.appendChild(sidebar);
 
-const subtitle = document.createElement("div");
-subtitle.textContent = "Rescue your king. Destroy your foe.";
-subtitle.style.cssText = "margin-bottom:14px; font-size:.8rem; color:#8a7a6a; letter-spacing:.08em;";
-document.body.appendChild(subtitle);
+const header = document.createElement("div");
+header.className = "sidebar-header";
+header.innerHTML = `
+  <div style="font-size:1.5rem; letter-spacing:.14em; color:#f5c842; text-shadow:0 0 18px #f5c84270, 0 0 40px #f5c84230;">⚔ Hexality ⚔</div>
+  <div style="font-size:.71rem; color:#6a5838; letter-spacing:.08em; margin-top:4px;">Rescue your king. Destroy your foe.</div>
+  <a href="https://github.com/linnienaryshkin/hexality_rework" target="_blank" rel="noopener"
+     style="display:inline-block; margin-top:8px; font-size:.68rem; color:#4a3820; text-decoration:none; letter-spacing:.04em; opacity:.7;">
+    ⌥ GitHub
+  </a>
+`;
+sidebar.appendChild(header);
+
+// ── Board column ───────────────────────────────────────────────────────────
+const boardCol = document.createElement("div");
+boardCol.className = "board-col";
+layout.appendChild(boardCol);
 
 const hud = document.createElement("div");
-hud.style.cssText = "margin-bottom:12px; font-size:.95rem; min-height:1.4em;";
-document.body.appendChild(hud);
+hud.className = "hud";
+boardCol.appendChild(hud);
 
 const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-svg.style.cssText = "width:100%; max-width:600px; touch-action:none;";
-document.body.appendChild(svg);
+svg.style.cssText = "width:100%; touch-action:none;";
+boardCol.appendChild(svg);
 
+// board controls row
 const controls = document.createElement("div");
-controls.style.cssText = "margin-top:14px; display:flex; gap:12px; align-items:center;";
-document.body.appendChild(controls);
+controls.style.cssText = "margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center;";
+boardCol.appendChild(controls);
 
 const endTurnBtn = document.createElement("button");
 endTurnBtn.textContent = "⏭ End Turn [Space]";
-endTurnBtn.style.cssText =
-  "padding:8px 24px; background:#3a2005; color:#f5c842; border:1px solid #f5c842; border-radius:4px; font-size:.9rem; cursor:pointer; font-family:inherit;";
+endTurnBtn.className = "btn-end-turn";
 endTurnBtn.addEventListener("click", () => {
   if (gameState.energy[gameState.currentPlayer] > 0) {
     if (!confirm("You still have mana left. End your turn anyway?")) return;
@@ -150,31 +208,51 @@ endTurnBtn.addEventListener("click", () => {
 });
 controls.appendChild(endTurnBtn);
 
+const winBanner = document.createElement("div");
+winBanner.className = "win-banner";
+boardCol.appendChild(winBanner);
+
+// ── Sidebar sections ───────────────────────────────────────────────────────
+function sideSection(title: string): HTMLDivElement {
+  const box = document.createElement("div");
+  box.className = "side-section";
+  const h = document.createElement("div");
+  h.className = "side-section-title";
+  h.textContent = title;
+  box.appendChild(h);
+  return box;
+}
+
+// — New Game button ——————————————————————————————————————————————————————
 const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
-restartBtn.style.cssText =
-  "padding:8px 24px; background:#2a1a0a; color:#e8d5b0; border:1px solid #6b4c2a; border-radius:4px; font-size:.9rem; cursor:pointer; font-family:inherit;";
+restartBtn.className = "btn-new-game";
 restartBtn.addEventListener("click", () => {
   if (aiThinkTimer) { clearTimeout(aiThinkTimer); aiThinkTimer = null; }
   clearAutoEnd();
   resetBoardCache();
+  clearLog();
   svg.innerHTML = "";
   prevState = undefined;
   onChange(createInitialState(), createInputState());
 });
-controls.appendChild(restartBtn);
+sidebar.appendChild(restartBtn);
+
+// — AI controls ——————————————————————————————————————————————————————————
+const aiBox = sideSection("AI Players");
+sidebar.appendChild(aiBox);
 
 function makeAIControls(player: 0 | 1, label: string, color: string) {
   const wrap = document.createElement("div");
-  wrap.style.cssText = "display:flex; flex-direction:column; align-items:center; gap:4px;";
+  wrap.style.cssText = "display:flex; flex-direction:column; gap:5px; margin-bottom:10px;";
 
   const btn = document.createElement("button");
-  btn.style.cssText =
-    `padding:6px 12px; background:#2a1a0a; color:${color}; border:1px solid ${color}; border-radius:4px; font-size:.82rem; cursor:pointer; font-family:inherit; width:100%;`;
+  btn.className = "btn-ai";
+  btn.style.cssText = `color:${color}; border-color:${color};`;
 
   function refreshBtn() {
     btn.textContent = `🤖 ${label}: ${aiEnabled[player] ? "ON" : "OFF"}`;
-    btn.style.opacity = aiEnabled[player] ? "1" : "0.45";
+    btn.style.opacity = aiEnabled[player] ? "1" : "0.4";
   }
   btn.addEventListener("click", () => {
     aiEnabled[player] = !aiEnabled[player];
@@ -188,22 +266,22 @@ function makeAIControls(player: 0 | 1, label: string, color: string) {
 
   const difficulties: Difficulty[] = ["easy", "medium", "hard"];
   const diffWrap = document.createElement("div");
-  diffWrap.style.cssText = "display:flex; gap:3px;";
+  diffWrap.style.cssText = "display:flex; gap:4px;";
 
   for (const d of difficulties) {
     const db = document.createElement("button");
     db.textContent = d;
-    db.style.cssText =
-      `padding:3px 8px; background:#2a1a0a; color:${color}; border:1px solid ${color}; border-radius:3px; font-size:.72rem; cursor:pointer; font-family:inherit; text-transform:capitalize;`;
+    db.className = "btn-diff";
+    db.style.cssText = `color:${color}; border-color:${color};`;
     function refreshDiff() {
-      db.style.opacity   = aiDifficulty[player] === d ? "1"    : "0.35";
+      db.style.opacity    = aiDifficulty[player] === d ? "1"    : "0.28";
       db.style.fontWeight = aiDifficulty[player] === d ? "bold" : "normal";
     }
     db.addEventListener("click", () => {
       aiDifficulty[player] = d;
       diffWrap.querySelectorAll("button").forEach((b, i) => {
         const dd = difficulties[i];
-        (b as HTMLButtonElement).style.opacity    = dd === d ? "1"    : "0.35";
+        (b as HTMLButtonElement).style.opacity    = dd === d ? "1"    : "0.28";
         (b as HTMLButtonElement).style.fontWeight = dd === d ? "bold" : "normal";
       });
     });
@@ -215,34 +293,65 @@ function makeAIControls(player: 0 | 1, label: string, color: string) {
   return wrap;
 }
 
-controls.appendChild(makeAIControls(0, "⚜️ Kingdom", "#b07aff"));
-controls.appendChild(makeAIControls(1, "☠️ Dominion", "#ff8c42"));
+aiBox.appendChild(makeAIControls(0, "⚜️ Kingdom", "#b07aff"));
+aiBox.appendChild(makeAIControls(1, "☠️ Dominion", "#ff8c42"));
 
-const winBanner = document.createElement("div");
-winBanner.style.cssText =
-  "margin-top:14px; padding:10px 28px; background:#3a2005; border:1px solid #f5c842; border-radius:4px; font-size:1.1rem; display:none; color:#f5c842; text-align:center;";
-document.body.appendChild(winBanner);
+// — Turn log ————————————————————————————————————————————————————————————
+const logBox = sideSection("Turn Log");
+logBox.className += " log-box";
+sidebar.appendChild(logBox);
 
-const legend = document.createElement("div");
-legend.style.cssText = "margin-top:22px; font-size:.75rem; color:#6b5a3a; text-align:center; line-height:1.9;";
-legend.innerHTML = `
-  <strong style="color:#8a7a6a">⚜️ Kingdom (purple) &nbsp;/&nbsp; ☠️ Dominion (orange)</strong><br>
-  ⚔️ Pawn — move 1, attack adj &nbsp;·&nbsp; cost 1/1<br>
-  🐴 Scout — move 3, no attack &nbsp;·&nbsp; cost 1<br>
-  🏹 Warden — move 1, attack range 2 &nbsp;·&nbsp; cost 2/2<br>
-  👑 King — move 1, can't attack &nbsp;·&nbsp; cost 3 &nbsp;·&nbsp; starts captured in enemy backline<br>
-  <br>
-  Using same piece again this turn costs ×2, ×3…<br>
-  Turn ends automatically 3 s after mana runs out.<br>
-  <br>
-  <strong style="color:#8a7a6a">Win by</strong>: reaching your captured king &nbsp;·&nbsp; or destroying all enemy pieces
-`;
-document.body.appendChild(legend);
+const turnLog = document.createElement("div");
+turnLog.className = "turn-log";
+logBox.appendChild(turnLog);
+
+function appendLog(text: string, player?: number, isEvent?: boolean) {
+  const line = document.createElement("div");
+  line.className = "log-line" +
+    (isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "");
+  line.innerHTML = text;
+  turnLog.appendChild(line);
+  turnLog.scrollTop = turnLog.scrollHeight;
+}
+
+function clearLog() {
+  turnLog.innerHTML = "";
+}
+
+// — Legend ——————————————————————————————————————————————————————————————
+const legendBox = sideSection("Pieces");
+sidebar.appendChild(legendBox);
+
+const legendRows: [string, string, string][] = [
+  ["⚔️", "Pawn",   "mv 1 · atk adj · 1/1"],
+  ["🐴", "Scout",  "mv 3 · no atk · 1"],
+  ["🏹", "Warden", "mv 1 · rng 2 · 2/2"],
+  ["👑", "King",   "mv 1 · no atk · 3"],
+  ["🌿", "Swamp",  "+1 step to enter"],
+  ["🪨", "Stone",  "impassable"],
+];
+for (const [icon, name, stat] of legendRows) {
+  const row = document.createElement("div");
+  row.className = "legend-row";
+  row.innerHTML = `<span class="legend-icon">${icon}</span><span>${name}</span><span class="legend-stat">${stat}</span>`;
+  legendBox.appendChild(row);
+}
+
+const legendNote = document.createElement("div");
+legendNote.style.cssText = "margin-top:8px; font-size:.66rem; color:#3a2a12; line-height:1.7;";
+legendNote.innerHTML = "Same piece again → ×2, ×3… cost<br>Win: reach king · or annihilate";
+legendBox.appendChild(legendNote);
 
 attachInput(svg, getGame, getInput, onChange);
 
 document.addEventListener("keydown", (e) => {
-  if (e.code === "Space" && !e.repeat) { e.preventDefault(); doEndTurn(); }
+  if (e.code === "Space" && !e.repeat) {
+    e.preventDefault();
+    if (gameState.energy[gameState.currentPlayer] > 0) {
+      if (!confirm("You still have mana left. End your turn anyway?")) return;
+    }
+    doEndTurn();
+  }
 });
 
 render();

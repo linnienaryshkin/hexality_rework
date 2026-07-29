@@ -12,36 +12,53 @@ The player is a god in an inanimate world — spending their power to bring life
 
 ## Rules
 
-- **Turn-based**, two players, alternating turns
-- **Energy** is the single resource — grows each turn (inspired by Hearthstone's mana curve)
-- Every action (move, attack, ability) costs energy
+- **Turn-based**, two players (⚜️ Kingdom vs ☠️ Dominion), alternating turns
+- **Energy** is the single resource — grows +1 per turn up to 10 (inspired by Hearthstone's mana curve)
+- Every action (move, attack) costs energy; unspent energy does not carry over
+- Using the same piece again this turn escalates its cost ×2, ×3…
 - Each piece has **one life** and deals **one damage**
 - **No randomness** — no dice, no cards, no RNG
 - **Full information** — everything visible to both players at all times
 
 ## Win Condition
 
-Your king is a captured piece on the board — held in a fixed prison cell in enemy territory. **Rescue your king by moving any of your pieces onto his cell.** The king can move himself, but at a steep energy cost, making him effectively frozen without heavy investment.
+Your king starts as a captured piece in enemy territory. **Rescue your king** by moving any friendly piece onto his hex — or **annihilate** all enemy non-king pieces.
+
+The king can move himself at a steep cost (3 energy), making self-rescue impractical without heavy investment.
 
 ## Pieces
 
-Three piece types to start:
+| Piece      | Move | Attack     | Cost (mv/atk) | Role |
+|------------|------|------------|----------------|------|
+| **Pawn**   | 1    | Adjacent   | 1 / 1          | Cheap generalist; energy-efficient workhorse |
+| **Scout**  | 3    | —          | 1 / —          | Fast repositioner; threatens king's cell or blocks paths |
+| **Warden** | 1    | Range 2    | 2 / 2          | Slow but reaches far; tactical anchor |
+| **King**   | 1    | —          | 3 / —          | Effectively frozen; rescue target |
 
-| Piece | Move | Attack | Role |
-|-------|------|--------|------|
-| **Soldier** | 1 hex, any direction | Adjacent hex | Cheap generalist; energy-efficient workhorse |
-| **Scout** | Up to 3 hexes | Cannot attack | Fast repositioner; threatens the king's cell or blocks paths; fragile if cornered |
-| **Warden** | 1 hex | Any hex within 2 range | Slow but has reach; threatens without being adjacent; tactical anchor |
+## Terrain
+
+- **🪨 Stones** — impassable; placed symmetrically to shape corridors
+- **🌿 Swamps** — passable but cost +1 move step to enter; placed symmetrically to add tactical weight
 
 ## Map
 
-Hexagonal grid (like the original). Size and shape TBD.
+Hex grid, radius 4 (61 hexes). Both kings start captured in the opponent's backline. Pieces start in the middle third of the board.
+
+## AI
+
+Single-player supported via a per-player AI toggle. Each side can independently be human or AI, at three difficulty levels:
+
+- **Easy** — greedy one-move lookahead
+- **Medium** — minimax 3-ply with alpha-beta pruning
+- **Hard** — minimax 5-ply with move ordering
 
 ## UI Principles
 
-- **Mobile-first**, but playable on desktop
-- **UI-less control** — no floating buttons, HP bars, or overlays; all interaction through the board itself
-- Clean, minimal, readable at a glance
+- **Mobile-first**, playable on desktop with a sidebar layout
+- Sidebar holds: title, New Game, AI controls, turn log, piece reference
+- All board interaction through clicks — no floating overlays
+- Ghost preview on hover for moves; flash animation on piece death
+- Turn log with per-faction color coding
 
 ## Inspired By
 
@@ -49,10 +66,3 @@ Hexagonal grid (like the original). Size and shape TBD.
 - Heroes of Might & Magic III
 - Into the Breach
 - Hearthstone (energy/mana curve)
-
-## Open Questions
-
-- Energy curve: fixed growth (+1/turn) or variable?
-- Map size and starting layout (king's prison cell position, starting positions)
-- Energy costs per action per piece type
-- Could expand to more than 2 players later, but turn-based pacing makes this tricky

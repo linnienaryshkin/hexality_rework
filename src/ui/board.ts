@@ -13,6 +13,7 @@ const COLORS = {
     legalMove: "#1a3a1a",
     legalAttack: "#4a1010",
     stone: "#1a1a1a",
+    swamp: "#1a2e1a",
   },
   stroke: {
     default: "#6b4c2a",
@@ -20,6 +21,7 @@ const COLORS = {
     legalMove: "#4caf50",
     legalAttack: "#e53935",
     stone: "#444444",
+    swamp: "#2d5a2d",
   },
   pieceStroke: {
     0: "#9c6fff",
@@ -50,6 +52,7 @@ export interface RenderOptions {
 
 let hexLayer: SVGGElement | null = null;
 let pieceLayer: SVGGElement | null = null;
+let ghostLayer: SVGGElement | null = null;
 const pieceEls = new Map<string, SVGGElement>();
 
 export function renderBoard(
@@ -79,8 +82,11 @@ export function renderBoard(
 
     hexLayer = createSVGEl("g");
     pieceLayer = createSVGEl("g");
+    ghostLayer = createSVGEl("g");
+    ghostLayer.setAttribute("pointer-events", "none");
     svg.appendChild(hexLayer);
     svg.appendChild(pieceLayer);
+    svg.appendChild(ghostLayer);
 
     for (const h of hexes) {
       const { x, y } = toPixel(h, HEX_SIZE);
@@ -103,6 +109,18 @@ export function renderBoard(
         g.appendChild(t);
       }
 
+      // Swamp decoration
+      if (state.swamps.has(key(h))) {
+        const t = createSVGEl("text");
+        t.setAttribute("x", String(x + ox));
+        t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("font-size", String(HEX_SIZE * 0.7));
+        t.setAttribute("pointer-events", "none");
+        t.textContent = "🌿";
+        g.appendChild(t);
+      }
+
       hexLayer.appendChild(g);
     }
   }
@@ -118,13 +136,14 @@ export function renderBoard(
     const poly = g.children[0] as SVGPolygonElement;
     const isStone = state.stones.has(hKey);
 
+    const isSwamp       = state.swamps.has(hKey);
     const isSelected    = !isStone && opts.selected !== null && equals(h, opts.selected);
     const isLegalMove   = !isStone && legalMoveKeys.has(hKey);
     const isLegalAttack = !isStone && legalAttackKeys.has(hKey);
     const isHovered     = !isStone && opts.hoveredHex !== null && equals(h, opts.hoveredHex);
 
-    let fill        = isStone ? COLORS.hex.stone   : COLORS.hex.default;
-    let stroke      = isStone ? COLORS.stroke.stone : COLORS.stroke.default;
+    let fill        = isStone ? COLORS.hex.stone   : isSwamp ? COLORS.hex.swamp   : COLORS.hex.default;
+    let stroke      = isStone ? COLORS.stroke.stone : isSwamp ? COLORS.stroke.swamp : COLORS.stroke.default;
     let strokeWidth = "1";
 
     if (isLegalMove)   { fill = COLORS.hex.legalMove;   stroke = COLORS.stroke.legalMove;   strokeWidth = "2"; }
@@ -173,6 +192,20 @@ export function renderBoard(
       flashDeath(g, () => { g.remove(); pieceEls.delete(id); });
     }
   }
+
+  // Ghost preview: show selected piece at hovered legal-move destination
+  ghostLayer!.innerHTML = "";
+  if (opts.selected && opts.hoveredHex) {
+    const hovKey = key(opts.hoveredHex);
+    const isLegalMoveDest = legalMoveKeys.has(hovKey);
+    const selectedPiece = state.board.get(key(opts.selected));
+    if (isLegalMoveDest && selectedPiece) {
+      const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
+      const g = buildPieceEl(selectedPiece.type, selectedPiece.owner, "__ghost__", hovKey, x + ox, y + oy, 0);
+      g.style.opacity = "0.45";
+      ghostLayer!.appendChild(g);
+    }
+  }
 }
 
 // --- Exhaustion badge: one 😩 per extra use this turn ---
@@ -215,10 +248,20 @@ function flashAttack(g: SVGGElement) {
 }
 
 function flashDeath(g: SVGGElement, onDone: () => void) {
-  g.style.transition = "opacity 200ms ease-out, transform 200ms ease-out";
-  g.style.opacity = "0";
-  g.style.transform += " scale(0.3)";
-  setTimeout(onDone, 220);
+  // Phase 1: flash red + scale up
+  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
+  if (emoji) emoji.setAttribute("fill", "#ff2222");
+  g.style.transition = "transform 120ms ease-out";
+  const cur = getCurrentTranslate(g);
+  g.setAttribute("transform", `translate(${cur.x},${cur.y}) scale(1.4)`);
+
+  // Phase 2: fade + shrink
+  setTimeout(() => {
+    g.style.transition = "opacity 180ms ease-in, transform 180ms ease-in";
+    g.style.opacity = "0";
+    g.setAttribute("transform", `translate(${cur.x},${cur.y}) scale(0.1)`);
+    setTimeout(onDone, 200);
+  }, 130);
 }
 
 function getCurrentTranslate(g: SVGGElement): { x: number; y: number } {
@@ -313,5 +356,6 @@ export function renderHUD(container: HTMLElement, state: GameState, countdown: n
 export function resetBoardCache(): void {
   hexLayer = null;
   pieceLayer = null;
+  ghostLayer = null;
   pieceEls.clear();
 }

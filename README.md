@@ -1,4 +1,4 @@
-# ⚔ [Hexality](https://github.com/linnienaryshkin/hexality_rework)
+# ⚔ [Hexality Rework](https://github.com/linnienaryshkin/hexality_rework)
 
 A turn-based hex strategy game. Rescue your captured king or destroy all enemy pieces.
 

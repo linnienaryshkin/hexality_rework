@@ -1,6 +1,7 @@
 import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
 import { getLegalMoves, LegalMove, applyAction } from "../engine/game";
+import type { Action } from "../engine/game";
 
 export interface InputState {
   selected: Hex | null;
@@ -13,7 +14,7 @@ export function createInputState(): InputState {
 }
 
 // gameChanged=true means engine state mutated (energy may have changed); false = input/hover only
-export type OnStateChange = (gameState: GameState, inputState: InputState, gameChanged?: boolean) => void;
+export type OnStateChange = (gameState: GameState, inputState: InputState, gameChanged?: boolean, action?: Action) => void;
 
 export function attachInput(
   svg: SVGSVGElement,
@@ -57,12 +58,9 @@ function handleClick(
   if (input.selected) {
     const matchingMove = input.legalMoves.find((m) => equals(m.to, h));
     if (matchingMove) {
-      const newGame = applyAction(game, {
-        kind: matchingMove.kind,
-        from: matchingMove.from,
-        to: matchingMove.to,
-      });
-      onChange(newGame, { selected: null, legalMoves: [], hoveredHex: h }, true);
+      const action: Action = { kind: matchingMove.kind, from: matchingMove.from, to: matchingMove.to };
+      const newGame = applyAction(game, action);
+      onChange(newGame, { selected: null, legalMoves: [], hoveredHex: h }, true, action);
       return;
     }
 

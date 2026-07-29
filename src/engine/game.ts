@@ -40,8 +40,18 @@ const STONE_HEXES: Hex[] = [
   hex(0, 2),  hex(0, -2),  // center corridor blockers
 ];
 
+// Symmetric swamp pairs — cost +1 move step to enter
+const SWAMP_HEXES: Hex[] = [
+  hex(-1, -1), hex(1, 1),  // center-zone flanks
+  hex(2, -2),  hex(-2, 2), // mid-field diagonals
+];
+
 function makeStones(): Set<string> {
   return new Set(STONE_HEXES.map(key));
+}
+
+function makeSwamps(): Set<string> {
+  return new Set(SWAMP_HEXES.map(key));
 }
 
 function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
@@ -50,9 +60,11 @@ function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
 
 export function createInitialState(): GameState {
   const stones = makeStones();
+  const swamps = makeSwamps();
   let state: GameState = {
     board: new Map(),
     stones,
+    swamps,
     energy: [1, 1],
     maxEnergy: [1, 1],
     usedThisTurn: new Map(),
@@ -132,28 +144,31 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
 }
 
 function bfsReachable(state: GameState, from: Hex, maxSteps: number, stopAt?: Hex | null): Hex[] {
-  const visited = new Map<string, number>();
-  visited.set(key(from), 0);
-  const queue: Hex[] = [from];
+  // Dijkstra-style: track minimum cost to reach each hex (swamp costs 2, others 1)
+  const cost = new Map<string, number>();
+  cost.set(key(from), 0);
+  // [costSoFar, hex]
+  const queue: [number, Hex][] = [[0, from]];
   const result: Hex[] = [];
 
   while (queue.length > 0) {
-    const current = queue.shift()!;
-    const steps = visited.get(key(current))!;
-    if (steps >= maxSteps) continue;
+    queue.sort((a, b) => a[0] - b[0]);
+    const [c, current] = queue.shift()!;
 
     for (const n of neighbors(current)) {
       if (!isOnBoard(n)) continue;
-      if (visited.has(key(n))) continue;
       if (state.stones.has(key(n))) continue;
+      const nKey = key(n);
+      const step = state.swamps.has(nKey) ? 2 : 1;
+      const newCost = c + step;
+      if (newCost > maxSteps) continue;
+      if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
       const occupant = pieceAt(state, n);
-      // Allow entering own king's hex (rescue destination) but don't path through it
       const isKingDest = stopAt && equals(n, stopAt);
       if (occupant && !isKingDest) continue;
-      visited.set(key(n), steps + 1);
+      cost.set(nKey, newCost);
       result.push(n);
-      // Don't expand further through an occupied hex (king or otherwise)
-      if (!occupant) queue.push(n);
+      if (!occupant) queue.push([newCost, n]);
     }
   }
 
