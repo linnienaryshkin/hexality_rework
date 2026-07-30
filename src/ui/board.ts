@@ -75,8 +75,6 @@ export function renderBoard(
 
   if (!hexLayer) {
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    svg.setAttribute("width", "100%");
-    svg.setAttribute("style", "max-width: 600px; display: block; margin: 0 auto;");
     svg.dataset["ox"] = String(ox);
     svg.dataset["oy"] = String(oy);
 

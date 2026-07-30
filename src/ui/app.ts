@@ -265,13 +265,13 @@ function renderManaStrip(
   }
 
   const labelEl = el.querySelector(".player-label") as HTMLElement;
-  labelEl.style.color = isActive ? color : "#3a2810";
-  labelEl.style.opacity = isActive ? "1" : "0.45";
+  labelEl.style.color = isActive ? color : "#6a5030";
+  labelEl.style.opacity = isActive ? "1" : "0.7";
 
   const countEl = el.querySelector(".mana-count") as HTMLElement;
   countEl.textContent = `${energy}/${maxEnergy}`;
-  countEl.style.color = isActive ? color : "#3a2810";
-  countEl.style.opacity = isActive ? "1" : "0.45";
+  countEl.style.color = isActive ? color : "#6a5030";
+  countEl.style.opacity = isActive ? "1" : "0.7";
 
   const needEl = el.querySelector(".mana-need") as HTMLElement;
   needEl.textContent = "";
@@ -279,27 +279,19 @@ function renderManaStrip(
 
 // --- DOM ---
 
-// Sidebar
-const sidebar = document.createElement("div");
-sidebar.className = "sidebar";
-document.body.appendChild(sidebar);
-
-// Menu button — top, ESC-key style
-// Log strip — fills remaining height
-const logStrip = document.createElement("div");
-logStrip.className = "log-strip";
-logStrip.title = "Click to open full log";
-
-const logStripLines = document.createElement("div");
-logStripLines.className = "log-strip-lines";
-
-logStrip.appendChild(logStripLines);
-sidebar.appendChild(logStrip);
-
-// Board column
+// Board layer — sits behind everything
 const boardCol = document.createElement("div");
 boardCol.className = "board-col";
 document.body.appendChild(boardCol);
+
+const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+svg.setAttribute("touch-action", "none");
+boardCol.appendChild(svg);
+
+// UI overlay — sits above the board
+const uiOverlay = document.createElement("div");
+uiOverlay.className = "ui-overlay";
+document.body.appendChild(uiOverlay);
 
 function makeManaStrip(player: 0 | 1): HTMLElement {
   const strip = document.createElement("div");
@@ -336,20 +328,42 @@ function makeManaStrip(player: 0 | 1): HTMLElement {
   return strip;
 }
 
+// Player 1 bar — top
 const strip1 = makeManaStrip(1);
-boardCol.appendChild(strip1);
+uiOverlay.appendChild(strip1);
 
-const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-svg.style.cssText = "width:100%; touch-action:none;";
-boardCol.appendChild(svg);
-
+// Player 0 bar — bottom
 const strip0 = makeManaStrip(0);
-boardCol.appendChild(strip0);
+uiOverlay.appendChild(strip0);
 
-// Right sidebar — End Turn + countdown
+// Clicking either player name opens the menu
+for (const strip of [strip0, strip1]) {
+  (strip.querySelector(".player-label") as HTMLElement).addEventListener("click", () => {
+    settingsOverlay.classList.add("open");
+  });
+  (strip.querySelector(".player-label") as HTMLElement).style.cursor = "pointer";
+}
+
+// Left panel — log strip, vertically centered
+const sidebar = document.createElement("div");
+sidebar.className = "sidebar";
+uiOverlay.appendChild(sidebar);
+
+// Log strip — fills remaining height
+const logStrip = document.createElement("div");
+logStrip.className = "log-strip";
+logStrip.title = "Click to open full log";
+
+const logStripLines = document.createElement("div");
+logStripLines.className = "log-strip-lines";
+
+logStrip.appendChild(logStripLines);
+sidebar.appendChild(logStrip);
+
+// Right panel — End Turn + countdown, vertically centered
 const rightSidebar = document.createElement("div");
-rightSidebar.className = "sidebar sidebar-right";
-document.body.appendChild(rightSidebar);
+rightSidebar.className = "sidebar-right";
+uiOverlay.appendChild(rightSidebar);
 
 const sidebarCountdown = document.createElement("div");
 sidebarCountdown.className = "sidebar-countdown hidden";
@@ -376,6 +390,11 @@ function resetEndTurnArmed() {
   endTurnArmed = false;
   endTurnBtn.classList.remove("armed");
   endTurnLabel.textContent = "⏭ End Turn";
+  if (menuEndTurnBtn) {
+    menuEndTurnBtn.classList.remove("armed");
+    const sp = menuEndTurnBtn.querySelector("span");
+    if (sp) sp.textContent = "⏭ End Turn";
+  }
 }
 
 function armOrFireEndTurn() {
@@ -422,6 +441,13 @@ function makeOverlayHeader(title: string, panel: HTMLElement): void {
 // Settings overlay
 const { overlay: settingsOverlay, panel: settingsPanel } = makeOverlay();
 makeOverlayHeader("⚙ Menu", settingsPanel);
+settingsOverlay.addEventListener("click", (e) => {
+  if (e.target === settingsOverlay) resetMenuArmed();
+});
+// Also reset when the ✕ close button is used (added by makeOverlayHeader)
+settingsPanel.addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).classList.contains("overlay-close")) resetMenuArmed();
+});
 
 const turnLog = document.createElement("div");
 turnLog.className = "turn-log";
@@ -431,15 +457,33 @@ logStrip.addEventListener("click", () => {
   settingsOverlay.classList.add("open");
 });
 
+function resetMenuArmed() {
+  restartArmed = false;
+  restartBtn.textContent = "↺ New Game";
+  resetEndTurnArmed();
+}
+
 function toggleSettings() {
+  if (settingsOverlay.classList.contains("open")) {
+    resetMenuArmed();
+  }
   settingsOverlay.classList.toggle("open");
 }
 
 // New Game
+let restartArmed = false;
 const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
 restartBtn.className = "btn-new-game";
 restartBtn.addEventListener("click", () => {
+  if (gameState.winner === null && !restartArmed) {
+    restartArmed = true;
+    restartBtn.textContent = "↺ Sure?";
+    restartBtn.style.opacity = "1";
+    return;
+  }
+  restartArmed = false;
+  restartBtn.textContent = "↺ New Game";
   if (aiThinkTimer) {
     clearTimeout(aiThinkTimer);
     aiThinkTimer = null;
@@ -454,6 +498,26 @@ restartBtn.addEventListener("click", () => {
   appendLog("Game starts", "⚔ game starts", undefined, true);
 });
 settingsPanel.appendChild(restartBtn);
+
+// End Turn in menu
+const menuEndTurnBtn = document.createElement("button");
+menuEndTurnBtn.className = "btn-end-turn";
+menuEndTurnBtn.style.cssText = "width:100%; position:relative; overflow:hidden;";
+menuEndTurnBtn.innerHTML = `<span>⏭ End Turn</span>`;
+menuEndTurnBtn.addEventListener("click", () => {
+  // Same arm/fire logic as the main button — but stays in menu until confirmed
+  if (gameState.energy[gameState.currentPlayer] === 0 || endTurnArmed) {
+    settingsOverlay.classList.remove("open");
+    resetEndTurnArmed();
+    doEndTurn();
+  } else {
+    endTurnArmed = true;
+    endTurnBtn.classList.add("armed");
+    menuEndTurnBtn.querySelector("span")!.textContent = "⏭ Confirm?";
+    menuEndTurnBtn.classList.add("armed");
+  }
+});
+settingsPanel.appendChild(menuEndTurnBtn);
 
 // AI controls
 function panelSection(text: string): HTMLElement {

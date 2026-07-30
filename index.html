@@ -21,30 +21,153 @@
         background-image: radial-gradient(ellipse at 50% 0%, #2a1400 0%, #110900 70%);
         color: #e8d5b0;
         font-family: "Georgia", serif;
-        min-height: 100vh;
-        /* Board is absolutely centered; sidebar floats left */
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
         position: relative;
       }
 
-      /* ── Left sidebar — fixed, top-anchored ─────────────────────── */
-      .sidebar {
+      /* ── Board layer — fills entire viewport ────────────────────── */
+      .board-col {
         position: fixed;
-        top: 12px;
-        left: 0;
-        width: 130px;
+        inset: 0;
         display: flex;
-        flex-direction: column;
-        padding: 0 8px;
-        gap: 6px;
-        z-index: 10;
-        pointer-events: none; /* children opt back in */
+        align-items: center;
+        justify-content: center;
+        z-index: 0;
+        pointer-events: none;
       }
 
-      /* Log panel — compact fixed height, clickable */
+      .board-col > svg {
+        pointer-events: all;
+        width: 100%;
+        height: 100%;
+        max-width: 100vmin;
+        max-height: 100vmin;
+        display: block;
+      }
+
+      /* ── UI overlay — sits above the board ──────────────────────── */
+      .ui-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      /* ── Player bars — top (player 1) and bottom (player 0) ─────── */
+      .mana-strip {
+        position: absolute;
+        left: 0;
+        right: 0;
+        pointer-events: all;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 24px;
+        min-height: 48px;
+        background: linear-gradient(180deg, #1e0e04f2 0%, #120800f0 100%);
+        backdrop-filter: blur(8px);
+      }
+
+      .mana-strip[data-player="1"] {
+        top: 0;
+        border-bottom: 1px solid #3a1c08;
+      }
+
+      .mana-strip[data-player="0"] {
+        bottom: 0;
+        border-top: 1px solid #3a1c08;
+      }
+
+      .mana-strip-top {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      .mana-strip .player-label {
+        color: #4a3820;
+        font-size: 0.7rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        flex-shrink: 0;
+        min-width: 90px;
+      }
+
+      .mana-strip .mana-count {
+        font-size: 0.85rem;
+        font-weight: bold;
+        letter-spacing: 0.02em;
+        color: #4a3820;
+        flex-shrink: 0;
+        min-width: 36px;
+        transition: color 0.2s;
+      }
+
+      .mana-strip .pips-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+      }
+
+      .mana-strip .pips {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        flex-wrap: nowrap;
+      }
+
+      .mana-strip .pip {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        flex-shrink: 0;
+        transition: opacity 0.1s, box-shadow 0.1s, outline 0.1s;
+      }
+
+      .mana-strip .pip.filled {
+        opacity: 1;
+      }
+
+      .mana-strip .pip.empty {
+        opacity: 0.22;
+      }
+
+      .mana-strip .pip.future {
+        opacity: 0.1;
+        background: #3a2810 !important;
+      }
+
+      .mana-strip .pip.pip-spend {
+        border: 2px solid #fff;
+      }
+
+      .mana-strip .pip.pip-short {
+        border: 2px solid #ff4422;
+      }
+
+      .mana-strip .mana-need {
+        display: none;
+      }
+
+      /* ── Log strip — middle left ─────────────────────────────────── */
+      .sidebar {
+        position: absolute;
+        left: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 140px;
+        pointer-events: none;
+      }
+
       .log-strip {
         pointer-events: all;
         overflow: hidden;
-        background: linear-gradient(160deg, #1a0c04 0%, #130800 100%);
+        background: linear-gradient(160deg, rgba(26,12,4,0.88) 0%, rgba(19,8,0,0.82) 100%);
         border: 1px solid #2e1a08;
         border-radius: 6px;
         padding: 6px 7px 5px;
@@ -53,13 +176,13 @@
         transition: border-color 0.15s;
         display: flex;
         flex-direction: column;
+        backdrop-filter: blur(4px);
       }
 
       .log-strip:hover {
         border-color: #5a3010;
       }
 
-      /* Fade at bottom to hint scroll */
       .log-strip::after {
         content: "";
         position: absolute;
@@ -67,7 +190,7 @@
         left: 0;
         right: 0;
         height: 20px;
-        background: linear-gradient(transparent, #130800);
+        background: linear-gradient(transparent, rgba(19,8,0,0.9));
         pointer-events: none;
         border-radius: 0 0 6px 6px;
       }
@@ -110,117 +233,19 @@
         color: #c8b888;
       }
 
-      /* ── Board column — centered between both sidebars ─────────── */
-      .board-col {
-        margin: 0 130px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        padding: 16px 8px;
-      }
-
-      .board-col > * {
-        max-width: 560px;
-        width: 100%;
-      }
-
-      /* ── Mana strips ────────────────────────────────────────────── */
-      .mana-strip {
-        width: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding: 7px 6px 5px;
-        background: linear-gradient(160deg, #1a0d04 0%, #120800 100%);
-        border: 1px solid #2a1608;
-        border-radius: 6px;
-      }
-
-      .mana-strip-top {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-      }
-
-      .mana-strip .player-label {
-        color: #4a3820;
-        font-size: 0.62rem;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        flex-shrink: 0;
-      }
-
-      .mana-strip .mana-count {
-        font-size: 0.78rem;
-        font-weight: bold;
-        letter-spacing: 0.02em;
-        color: #4a3820;
-        flex-shrink: 0;
-        transition: color 0.2s;
-      }
-
-      .mana-strip .pips-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .mana-strip .pips {
-        display: flex;
-        gap: 3px;
-        align-items: center;
-        flex-wrap: nowrap;
-      }
-
-      .mana-strip .pip {
-        width: 12px;
-        height: 12px;
-        border-radius: 3px;
-        flex-shrink: 0;
-        transition: opacity 0.1s, box-shadow 0.1s, outline 0.1s;
-      }
-
-      .mana-strip .pip.filled {
-        opacity: 1;
-      }
-
-      .mana-strip .pip.empty {
-        opacity: 0.18;
-      }
-
-      .mana-strip .pip.future {
-        opacity: 0.05;
-      }
-
-      /* Highlight: pips that will be spent */
-      .mana-strip .pip.pip-spend {
-        border: 2px solid #fff;
-      }
-
-      /* Shortage: pip that's needed but missing */
-      .mana-strip .pip.pip-short {
-        border: 2px solid #ff4422;
-      }
-
-      .mana-strip .mana-need {
-        display: none;
-      }
-
-      /* ── Right sidebar — fixed, top-anchored ────────────────────── */
+      /* ── Right panel — End Turn, middle right ────────────────────── */
       .sidebar-right {
-        left: auto;
-        right: 0;
-        top: 12px;
+        position: absolute;
+        right: 12px;
+        top: 50%;
+        transform: translateY(-50%);
         width: 110px;
         display: flex;
         flex-direction: column;
-        padding: 0 8px;
         gap: 6px;
-        z-index: 10;
         pointer-events: none;
       }
 
-      /* End Turn button — compact, natural height */
       .btn-end-turn {
         pointer-events: all;
         width: 100%;
@@ -233,7 +258,6 @@
         text-align: center;
       }
 
-      /* Timer bar fills from bottom */
       .btn-end-turn .timer-bar {
         position: absolute;
         bottom: 0;
@@ -255,7 +279,6 @@
         min-height: 0.85em;
       }
 
-      /* Countdown — hidden (now inside button) */
       .sidebar-countdown {
         display: none;
       }
@@ -452,14 +475,13 @@
 
       /* ── Mobile ─────────────────────────────────────────────────── */
       @media (max-width: 640px) {
-        .sidebar {
+        .sidebar,
+        .sidebar-right {
           display: none;
         }
 
-        .board-col {
-          margin: 0;
-          width: 100%;
-          padding: 8px 6px;
+        .mana-strip {
+          padding: 5px 10px;
         }
       }
     </style>
