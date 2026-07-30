@@ -1,7 +1,8 @@
-import { createInitialState, endTurn, applyAction } from "../engine/game";
+import { createInitialState, endTurn, applyAction, actionCost } from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
-import { renderBoard, renderHUD, resetBoardCache } from "./board";
+import { ENERGY_COSTS } from "../engine/pieces";
+import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
 import { playMove, playAttack, playEndTurn, playWin } from "./sound";
@@ -12,17 +13,17 @@ const PIECE_ICON: Record<string, string> = {
   warden: "🏹",
   king: "👑",
 };
-const PLAYER_LABEL = ["Kingdom", "Dominion"];
-const PLAYER_COLOR = ["#b07aff", "#ff8c42"];
+const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
+const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
+const MAX_MANA = 10;
+const LOG_STRIP_LINES = 5;
 
 function describeAction(before: GameState, after: GameState, action: Action): string {
   const p = before.currentPlayer;
   const color = PLAYER_COLOR[p];
   const who = `<span style="color:${color}">${PLAYER_LABEL[p]}</span>`;
 
-  if (action.kind === "end-turn") {
-    return `${who} ended their turn`;
-  }
+  if (action.kind === "end-turn") return `${who} ended their turn`;
 
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_ICON[fromPiece.type] : "?";
@@ -33,14 +34,33 @@ function describeAction(before: GameState, after: GameState, action: Action): st
     return `${who} ${pieceIcon} moved`;
   }
 
-  // attack
   const killedPiece = before.board.get(toKey);
   const killedIcon = killedPiece ? PIECE_ICON[killedPiece.type] : "?";
   if (after.winner === p) return `${who} ${pieceIcon} destroyed last enemy — annihilation! 💀`;
   return `${who} ${pieceIcon} attacked ${killedIcon}`;
 }
 
-// Per-player AI flags and difficulty: index 0 = Kingdom (purple), index 1 = Dominion (orange)
+// Compact single-line for sidebar strip: just icon + verb
+function describeCompact(before: GameState, after: GameState, action: Action): string {
+  const p = before.currentPlayer;
+  if (action.kind === "end-turn") return "— end turn";
+
+  const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
+  const pieceIcon = fromPiece ? PIECE_ICON[fromPiece.type] : "?";
+  const toKey = `${action.to.q},${action.to.r}`;
+
+  if (action.kind === "move") {
+    if (after.winner === p) return `${pieceIcon} rescue! 🎉`;
+    return `${pieceIcon} moved`;
+  }
+
+  const killedPiece = before.board.get(toKey);
+  const killedIcon = killedPiece ? PIECE_ICON[killedPiece.type] : "?";
+  if (after.winner === p) return `${pieceIcon} annihilation! 💀`;
+  return `${pieceIcon} ⚔ ${killedIcon}`;
+}
+
+// Per-player AI flags and difficulty
 const aiEnabled: [boolean, boolean] = [false, true];
 const aiDifficulty: [Difficulty, Difficulty] = ["medium", "medium"];
 
@@ -50,26 +70,24 @@ let prevState: GameState | undefined;
 let lastAction: Action | null = null;
 let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 
-// --- Auto-end-turn timer ---
-// Fires 3 s after energy hits 0. Cancelled if player manually ends turn or spends energy.
 let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
-let countdown: ReturnType<typeof setInterval> | null = null;
+let autoEndInterval: ReturnType<typeof setInterval> | null = null;
 let countdownSecsLeft = 0;
+
+let endTurnArmed = false;
 
 function clearAutoEnd() {
   if (autoEndTimer) {
     clearTimeout(autoEndTimer);
     autoEndTimer = null;
   }
-  if (countdown) {
-    clearInterval(countdown);
-    countdown = null;
+  if (autoEndInterval) {
+    clearInterval(autoEndInterval);
+    autoEndInterval = null;
   }
   countdownSecsLeft = 0;
-  renderHUD(hud, gameState, null);
+  renderStrips();
 }
-
-// --- AI ---
 
 function scheduleAIStep() {
   if (aiThinkTimer) return;
@@ -90,11 +108,11 @@ function scheduleAIStep() {
 function startAutoEnd() {
   clearAutoEnd();
   countdownSecsLeft = 3;
-  renderHUD(hud, gameState, countdownSecsLeft);
+  renderStrips();
 
-  countdown = setInterval(() => {
+  autoEndInterval = setInterval(() => {
     countdownSecsLeft--;
-    renderHUD(hud, gameState, countdownSecsLeft);
+    renderStrips();
   }, 1000);
 
   autoEndTimer = setTimeout(() => {
@@ -109,9 +127,14 @@ function doEndTurn() {
   onChange(endTurn(gameState), createInputState());
 }
 
+function disarmOnAction() {
+  if (endTurnArmed) resetEndTurnArmed();
+}
+
 function getGame() {
   return gameState;
 }
+
 function getInput() {
   return inputState;
 }
@@ -126,15 +149,19 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
   if (gameChanged && lastAction && prevState) {
     const p = prevState.currentPlayer;
     const desc = describeAction(prevState, gameState, lastAction);
+    const compact = describeCompact(prevState, gameState, lastAction);
     const isEvent = gameState.winner !== null;
-    appendLog(desc, p, isEvent);
+    appendLog(desc, compact, p, isEvent);
 
     if (gameState.winner !== null) {
       playWin();
+      disarmOnAction();
     } else if (lastAction.kind === "move") {
       playMove();
+      disarmOnAction();
     } else if (lastAction.kind === "attack") {
       playAttack();
+      disarmOnAction();
     } else if (lastAction.kind === "end-turn") {
       playEndTurn();
     }
@@ -147,13 +174,11 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
       clearAutoEnd();
       return;
     }
-
     if (aiEnabled[gameState.currentPlayer]) {
       clearAutoEnd();
       scheduleAIStep();
       return;
     }
-
     if (gameState.energy[gameState.currentPlayer] === 0) {
       startAutoEnd();
     } else {
@@ -162,94 +187,255 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
   }
 }
 
-function render() {
-  renderBoard(svg, gameState, inputState, prevState);
-  renderHUD(hud, gameState, autoEndTimer !== null ? countdownSecsLeft : null);
+// --- Mana strips ---
 
-  endTurnBtn.disabled = gameState.winner !== null;
+function cheapestCostForHex(h: { q: number; r: number }): number | null {
+  const p = gameState.currentPlayer;
+  const piece = gameState.board.get(`${h.q},${h.r}`);
+  if (!piece || piece.owner !== p) return null;
+  const used = gameState.usedThisTurn.get(piece.id) ?? 0;
+  const moveCost = actionCost(ENERGY_COSTS[piece.type].move, used);
+  const attackCost = ENERGY_COSTS[piece.type].attack > 0
+    ? actionCost(ENERGY_COSTS[piece.type].attack, used)
+    : Infinity;
+  return Math.min(moveCost, attackCost);
+}
 
-  if (gameState.winner !== null) {
-    clearAutoEnd();
-    const isKingdom = gameState.winner === 0;
-    winBanner.innerHTML = isKingdom
-      ? `⚜️ <strong>Kingdom</strong> prevails — the king is free!`
-      : `☠️ <strong>Dominion</strong> prevails — the king is free!`;
-    winBanner.style.display = "block";
+function pendingCost(): number | null {
+  // Selected piece: use min cost from legal moves, or fall back to cheapest possible
+  if (inputState.selected) {
+    if (inputState.legalMoves.length > 0) {
+      return Math.min(...inputState.legalMoves.map((m) => m.cost));
+    }
+    return cheapestCostForHex(inputState.selected);
+  }
+  // Hovering a friendly piece
+  if (inputState.hoveredHex) {
+    return cheapestCostForHex(inputState.hoveredHex);
+  }
+  return null;
+}
+
+function renderStrips() {
+  const cost = pendingCost();
+  renderManaStrip(strip1, 1, gameState, cost);
+  renderManaStrip(strip0, 0, gameState, cost);
+  const secs = autoEndTimer !== null ? countdownSecsLeft : null;
+  if (secs !== null) {
+    endTurnTimerText.textContent = `auto-ending in ${secs}s`;
+    endTurnTimerBar.style.width = `${(secs / 3) * 100}%`;
   } else {
-    winBanner.style.display = "";
+    endTurnTimerText.textContent = "";
+    endTurnTimerBar.style.width = "0%";
   }
 }
 
-// --- DOM setup ---
+function renderManaStrip(
+  el: HTMLElement,
+  player: 0 | 1,
+  state: GameState,
+  highlightCost: number | null
+) {
+  const energy = state.energy[player];
+  const maxEnergy = state.maxEnergy[player];
+  const color = PLAYER_COLOR[player];
+  const isActive = state.currentPlayer === player && state.winner === null;
+  const cost = isActive ? highlightCost : null;
 
-// ── Two-column wrapper ─────────────────────────────────────────────────────
-const layout = document.createElement("div");
-layout.className = "layout";
-document.body.appendChild(layout);
+  const pipsEl = el.querySelector(".pips")!;
+  pipsEl.innerHTML = "";
 
-// ── Sidebar — appended first so it appears on the left ────────────────────
+  for (let i = 0; i < MAX_MANA; i++) {
+    const pip = document.createElement("div");
+    if (i < energy) {
+      pip.className = cost !== null && i < cost ? "pip filled pip-spend" : "pip filled";
+      pip.style.background = color;
+    } else if (i < maxEnergy) {
+      pip.className = cost !== null && i < cost ? "pip empty pip-short" : "pip empty";
+      pip.style.background = color;
+    } else if (cost !== null && i < cost) {
+      // beyond maxEnergy but within cost — show as missing
+      pip.className = "pip empty pip-short";
+      pip.style.background = color;
+    } else {
+      pip.className = "pip future";
+      pip.style.background = "#5a4a30";
+    }
+    pipsEl.appendChild(pip);
+  }
+
+  const labelEl = el.querySelector(".player-label") as HTMLElement;
+  labelEl.style.color = isActive ? color : "#3a2810";
+  labelEl.style.opacity = isActive ? "1" : "0.45";
+
+  const countEl = el.querySelector(".mana-count") as HTMLElement;
+  countEl.textContent = `${energy}/${maxEnergy}`;
+  countEl.style.color = isActive ? color : "#3a2810";
+  countEl.style.opacity = isActive ? "1" : "0.45";
+
+  const needEl = el.querySelector(".mana-need") as HTMLElement;
+  needEl.textContent = "";
+}
+
+// --- DOM ---
+
+// Sidebar
 const sidebar = document.createElement("div");
 sidebar.className = "sidebar";
-layout.appendChild(sidebar);
+document.body.appendChild(sidebar);
 
-const header = document.createElement("div");
-header.className = "sidebar-header";
-header.innerHTML = `
-  <div style="font-size:1.5rem; letter-spacing:.14em; color:#f5c842; text-shadow:0 0 18px #f5c84270, 0 0 40px #f5c84230;">⚔ Hexality ⚔</div>
-  <div style="font-size:.71rem; color:#6a5838; letter-spacing:.08em; margin-top:4px;">Rescue your king. Destroy your foe.</div>
-  <a href="https://github.com/linnienaryshkin/hexality_rework" target="_blank" rel="noopener"
-     style="display:inline-block; margin-top:8px; font-size:.68rem; color:#4a3820; text-decoration:none; letter-spacing:.04em; opacity:.7;">
-    ⌥ GitHub
-  </a>
-`;
-sidebar.appendChild(header);
+// Menu button — top, ESC-key style
+// Log strip — fills remaining height
+const logStrip = document.createElement("div");
+logStrip.className = "log-strip";
+logStrip.title = "Click to open full log";
 
-// ── Board column ───────────────────────────────────────────────────────────
+const logStripLines = document.createElement("div");
+logStripLines.className = "log-strip-lines";
+
+logStrip.appendChild(logStripLines);
+sidebar.appendChild(logStrip);
+
+// Board column
 const boardCol = document.createElement("div");
 boardCol.className = "board-col";
-layout.appendChild(boardCol);
+document.body.appendChild(boardCol);
 
-const hud = document.createElement("div");
-hud.className = "hud";
-boardCol.appendChild(hud);
+function makeManaStrip(player: 0 | 1): HTMLElement {
+  const strip = document.createElement("div");
+  strip.className = "mana-strip";
+  strip.dataset["player"] = String(player);
+
+  const top = document.createElement("div");
+  top.className = "mana-strip-top";
+
+  const label = document.createElement("div");
+  label.className = "player-label";
+  label.textContent = PLAYER_LABEL[player];
+
+  const count = document.createElement("div");
+  count.className = "mana-count";
+
+  top.appendChild(label);
+  top.appendChild(count);
+
+  const pipsRow = document.createElement("div");
+  pipsRow.className = "pips-row";
+
+  const pips = document.createElement("div");
+  pips.className = "pips";
+
+  const need = document.createElement("div");
+  need.className = "mana-need";
+
+  pipsRow.appendChild(pips);
+  pipsRow.appendChild(need);
+
+  strip.appendChild(top);
+  strip.appendChild(pipsRow);
+  return strip;
+}
+
+const strip1 = makeManaStrip(1);
+boardCol.appendChild(strip1);
 
 const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 svg.style.cssText = "width:100%; touch-action:none;";
 boardCol.appendChild(svg);
 
-// board controls row
-const controls = document.createElement("div");
-controls.style.cssText =
-  "margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center;";
-boardCol.appendChild(controls);
+const strip0 = makeManaStrip(0);
+boardCol.appendChild(strip0);
+
+// Right sidebar — End Turn + countdown
+const rightSidebar = document.createElement("div");
+rightSidebar.className = "sidebar sidebar-right";
+document.body.appendChild(rightSidebar);
+
+const sidebarCountdown = document.createElement("div");
+sidebarCountdown.className = "sidebar-countdown hidden";
+rightSidebar.appendChild(sidebarCountdown);
 
 const endTurnBtn = document.createElement("button");
-endTurnBtn.textContent = "⏭ End Turn [Space]";
 endTurnBtn.className = "btn-end-turn";
-endTurnBtn.addEventListener("click", () => {
-  if (gameState.energy[gameState.currentPlayer] > 0) {
-    if (!confirm("You still have mana left. End your turn anyway?")) return;
-  }
-  doEndTurn();
-});
-controls.appendChild(endTurnBtn);
+rightSidebar.appendChild(endTurnBtn);
 
-const winBanner = document.createElement("div");
-winBanner.className = "win-banner";
-boardCol.appendChild(winBanner);
+const endTurnLabel = document.createElement("span");
+endTurnLabel.textContent = "⏭ End Turn";
+endTurnBtn.appendChild(endTurnLabel);
 
-// ── Sidebar sections ───────────────────────────────────────────────────────
-function sideSection(title: string): HTMLDivElement {
-  const box = document.createElement("div");
-  box.className = "side-section";
-  const h = document.createElement("div");
-  h.className = "side-section-title";
-  h.textContent = title;
-  box.appendChild(h);
-  return box;
+const endTurnTimerText = document.createElement("span");
+endTurnTimerText.className = "timer-text";
+endTurnBtn.appendChild(endTurnTimerText);
+
+const endTurnTimerBar = document.createElement("div");
+endTurnTimerBar.className = "timer-bar";
+endTurnTimerBar.style.width = "0%";
+endTurnBtn.appendChild(endTurnTimerBar);
+
+function resetEndTurnArmed() {
+  endTurnArmed = false;
+  endTurnBtn.classList.remove("armed");
+  endTurnLabel.textContent = "⏭ End Turn";
 }
 
-// — New Game button ——————————————————————————————————————————————————————
+function armOrFireEndTurn() {
+  if (gameState.energy[gameState.currentPlayer] === 0 || endTurnArmed) {
+    resetEndTurnArmed();
+    doEndTurn();
+  } else {
+    endTurnArmed = true;
+    endTurnBtn.classList.add("armed");
+    endTurnLabel.textContent = "⏭ Confirm?";
+  }
+}
+
+endTurnBtn.addEventListener("click", armOrFireEndTurn);
+
+// --- Overlays ---
+
+function makeOverlay(): { overlay: HTMLElement; panel: HTMLElement } {
+  const overlay = document.createElement("div");
+  overlay.className = "overlay";
+  document.body.appendChild(overlay);
+
+  const panel = document.createElement("div");
+  panel.className = "overlay-panel";
+  overlay.appendChild(panel);
+
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) overlay.classList.remove("open");
+  });
+
+  return { overlay, panel };
+}
+
+function makeOverlayHeader(title: string, panel: HTMLElement): void {
+  const header = document.createElement("div");
+  header.className = "overlay-title";
+  header.innerHTML = `${title} <button class="overlay-close" title="Close">✕</button>`;
+  panel.appendChild(header);
+  (header.querySelector(".overlay-close") as HTMLElement).addEventListener("click", () =>
+    panel.parentElement!.classList.remove("open")
+  );
+}
+
+// Settings overlay
+const { overlay: settingsOverlay, panel: settingsPanel } = makeOverlay();
+makeOverlayHeader("⚙ Menu", settingsPanel);
+
+const turnLog = document.createElement("div");
+turnLog.className = "turn-log";
+
+logStrip.addEventListener("click", () => {
+  turnLog.scrollTop = turnLog.scrollHeight;
+  settingsOverlay.classList.add("open");
+});
+
+function toggleSettings() {
+  settingsOverlay.classList.toggle("open");
+}
+
+// New Game
 const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
 restartBtn.className = "btn-new-game";
@@ -263,26 +449,37 @@ restartBtn.addEventListener("click", () => {
   clearLog();
   svg.innerHTML = "";
   prevState = undefined;
+  settingsOverlay.classList.remove("open");
   onChange(createInitialState(), createInputState());
+  appendLog("Game starts", "⚔ game starts", undefined, true);
 });
-sidebar.appendChild(restartBtn);
+settingsPanel.appendChild(restartBtn);
 
-// — AI controls ——————————————————————————————————————————————————————————
-const aiBox = sideSection("AI Players");
-sidebar.appendChild(aiBox);
+// AI controls
+function panelSection(text: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "overlay-title";
+  el.textContent = text;
+  el.style.marginTop = "4px";
+  return el;
+}
 
-function makeAIControls(player: 0 | 1, label: string, color: string) {
+settingsPanel.appendChild(panelSection("AI Players"));
+
+function makeAIControls(player: 0 | 1) {
+  const color = PLAYER_COLOR[player];
   const wrap = document.createElement("div");
-  wrap.style.cssText = "display:flex; flex-direction:column; gap:5px; margin-bottom:10px;";
+  wrap.style.cssText = "display:flex; flex-direction:column; gap:5px;";
 
   const btn = document.createElement("button");
   btn.className = "btn-ai";
   btn.style.cssText = `color:${color}; border-color:${color};`;
 
   function refreshBtn() {
-    btn.textContent = `🤖 ${label}: ${aiEnabled[player] ? "ON" : "OFF"}`;
+    btn.textContent = `🤖 ${PLAYER_LABEL[player]}: ${aiEnabled[player] ? "ON" : "OFF"}`;
     btn.style.opacity = aiEnabled[player] ? "1" : "0.4";
   }
+
   btn.addEventListener("click", () => {
     aiEnabled[player] = !aiEnabled[player];
     refreshBtn();
@@ -302,16 +499,17 @@ function makeAIControls(player: 0 | 1, label: string, color: string) {
     db.textContent = d;
     db.className = "btn-diff";
     db.style.cssText = `color:${color}; border-color:${color};`;
+
     function refreshDiff() {
       db.style.opacity = aiDifficulty[player] === d ? "1" : "0.28";
       db.style.fontWeight = aiDifficulty[player] === d ? "bold" : "normal";
     }
+
     db.addEventListener("click", () => {
       aiDifficulty[player] = d;
       diffWrap.querySelectorAll("button").forEach((b, i) => {
-        const dd = difficulties[i];
-        (b as HTMLButtonElement).style.opacity = dd === d ? "1" : "0.28";
-        (b as HTMLButtonElement).style.fontWeight = dd === d ? "bold" : "normal";
+        (b as HTMLButtonElement).style.opacity = difficulties[i] === d ? "1" : "0.28";
+        (b as HTMLButtonElement).style.fontWeight = difficulties[i] === d ? "bold" : "normal";
       });
     });
     refreshDiff();
@@ -322,65 +520,79 @@ function makeAIControls(player: 0 | 1, label: string, color: string) {
   return wrap;
 }
 
-aiBox.appendChild(makeAIControls(0, "⚜️ Kingdom", "#b07aff"));
-aiBox.appendChild(makeAIControls(1, "☠️ Dominion", "#ff8c42"));
+settingsPanel.appendChild(makeAIControls(0));
+settingsPanel.appendChild(makeAIControls(1));
 
-// — Turn log ————————————————————————————————————————————————————————————
-const logBox = sideSection("Turn Log");
-logBox.className += " log-box";
-sidebar.appendChild(logBox);
+// GitHub link
+const ghLink = document.createElement("a");
+ghLink.href = "https://github.com/linnienaryshkin/hexality_rework";
+ghLink.target = "_blank";
+ghLink.rel = "noopener";
+ghLink.textContent = "⌥ GitHub";
+ghLink.style.cssText =
+  "font-size:.68rem; color:#4a3820; text-decoration:none; letter-spacing:.04em; opacity:.6;";
+ghLink.addEventListener("mouseover", () => (ghLink.style.opacity = "1"));
+ghLink.addEventListener("mouseout", () => (ghLink.style.opacity = ".6"));
+settingsPanel.appendChild(ghLink);
 
-const turnLog = document.createElement("div");
-turnLog.className = "turn-log";
-logBox.appendChild(turnLog);
+// Log in menu
+settingsPanel.appendChild(panelSection("Turn Log"));
+settingsPanel.appendChild(turnLog);
 
-function appendLog(text: string, player?: number, isEvent?: boolean) {
+// --- Log ---
+
+function appendLog(text: string, compact: string, player?: number, isEvent?: boolean) {
+  const modifier = isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "";
+
+  // Full log in overlay
   const line = document.createElement("div");
-  line.className =
-    "log-line" + (isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "");
+  line.className = "log-line" + modifier;
   line.innerHTML = text;
   turnLog.appendChild(line);
   turnLog.scrollTop = turnLog.scrollHeight;
+
+  // Compact strip entry
+  const entry = document.createElement("div");
+  entry.className = "log-strip-entry" + modifier;
+  entry.textContent = compact;
+  logStripLines.appendChild(entry);
+  while (logStripLines.children.length > LOG_STRIP_LINES) {
+    logStripLines.removeChild(logStripLines.firstChild!);
+  }
 }
 
 function clearLog() {
   turnLog.innerHTML = "";
+  logStripLines.innerHTML = "";
 }
 
-// — Legend ——————————————————————————————————————————————————————————————
-const legendBox = sideSection("Pieces");
-sidebar.appendChild(legendBox);
+// --- Render ---
 
-const legendRows: [string, string, string][] = [
-  ["⚔️", "Pawn", "mv 1 · atk adj · 1/1"],
-  ["🐴", "Scout", "mv 3 · no atk · 1"],
-  ["🏹", "Warden", "mv 1 · rng 2 · 2/2"],
-  ["👑", "King", "mv 1 · no atk · 3"],
-  ["🌿", "Swamp", "+1 step to enter"],
-  ["🪨", "Stone", "impassable"],
-];
-for (const [icon, name, stat] of legendRows) {
-  const row = document.createElement("div");
-  row.className = "legend-row";
-  row.innerHTML = `<span class="legend-icon">${icon}</span><span>${name}</span><span class="legend-stat">${stat}</span>`;
-  legendBox.appendChild(row);
+function render() {
+  renderBoard(svg, gameState, inputState, prevState);
+  renderStrips();
+  endTurnBtn.disabled = gameState.winner !== null;
 }
 
-const legendNote = document.createElement("div");
-legendNote.style.cssText = "margin-top:8px; font-size:.66rem; color:#3a2a12; line-height:1.7;";
-legendNote.innerHTML = "Same piece again → ×2, ×3… cost<br>Win: reach king · or annihilate";
-legendBox.appendChild(legendNote);
+// --- Input + keyboard ---
 
-attachInput(svg, getGame, getInput, onChange);
+attachInput(svg, getGame, getInput, onChange, disarmOnAction);
 
 document.addEventListener("keydown", (e) => {
+  if (e.code === "Escape") {
+    if (settingsOverlay.classList.contains("open")) {
+      settingsOverlay.classList.remove("open");
+    } else {
+      toggleSettings();
+    }
+    return;
+  }
   if (e.code === "Space" && !e.repeat) {
     e.preventDefault();
-    if (gameState.energy[gameState.currentPlayer] > 0) {
-      if (!confirm("You still have mana left. End your turn anyway?")) return;
-    }
-    doEndTurn();
+    if (settingsOverlay.classList.contains("open")) return;
+    armOrFireEndTurn();
   }
 });
 
 render();
+appendLog("Game starts", "⚔ game starts", undefined, true);

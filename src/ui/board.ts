@@ -361,36 +361,6 @@ function createSVGEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTa
   return document.createElementNS("http://www.w3.org/2000/svg", tag);
 }
 
-export function renderHUD(
-  container: HTMLElement,
-  state: GameState,
-  countdown: number | null
-): void {
-  const p = state.currentPlayer;
-  const energy = state.energy[p];
-  const maxEnergy = state.maxEnergy[p];
-  const playerLabel = p === 0 ? "⚜️ Kingdom" : "☠️ Dominion";
-  const color = COLORS.pieceStroke[p];
-  const MAX_MANA = 10;
-  const mana =
-    "🔵".repeat(energy) +
-    "⚫".repeat(maxEnergy - energy) +
-    `<span style="opacity:0.25">${"🔵".repeat(MAX_MANA - maxEnergy)}</span>`;
-  const timerPart =
-    countdown !== null
-      ? `&nbsp;·&nbsp;<span style="color:#ff6b35; font-style:italic;">⏳ ${countdown}s</span>`
-      : `&nbsp;·&nbsp;<span style="color:#4a3a2a;">⏳ 3s</span>`;
-
-  container.innerHTML = `
-    <span style="color:${color}; font-weight:bold">${playerLabel}</span>
-    &nbsp;·&nbsp;
-    <span style="color:${COLORS.energy}" title="${energy}/${maxEnergy} mana">✨ ${mana}</span>
-    &nbsp;·&nbsp;
-    <span style="color:${COLORS.dim}">Round ${state.turn + 1}</span>
-    ${timerPart}
-  `;
-}
-
 export function resetBoardCache(): void {
   hexLayer = null;
   pieceLayer = null;

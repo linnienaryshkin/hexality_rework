@@ -26,12 +26,13 @@ export function attachInput(
   svg: SVGSVGElement,
   getGameState: () => GameState,
   getInputState: () => InputState,
-  onChange: OnStateChange
+  onChange: OnStateChange,
+  onPieceSelect?: () => void
 ): void {
   svg.addEventListener("click", (e) => {
     const h = hexFromEvent(e, svg);
     if (!h) return;
-    handleClick(h, getGameState(), getInputState(), onChange);
+    handleClick(h, getGameState(), getInputState(), onChange, onPieceSelect);
   });
 
   svg.addEventListener("mousemove", (e) => {
@@ -52,7 +53,13 @@ export function attachInput(
   });
 }
 
-function handleClick(h: Hex, game: GameState, input: InputState, onChange: OnStateChange): void {
+function handleClick(
+  h: Hex,
+  game: GameState,
+  input: InputState,
+  onChange: OnStateChange,
+  onPieceSelect?: () => void
+): void {
   if (game.winner !== null) return;
 
   // If something is selected, check if click is a legal action
@@ -81,6 +88,7 @@ function handleClick(h: Hex, game: GameState, input: InputState, onChange: OnSta
   if (piece && piece.owner === game.currentPlayer) {
     const legalMoves = getLegalMoves(game, h);
     playSelect();
+    onPieceSelect?.();
     onChange(game, { selected: h, legalMoves, hoveredHex: h }, false);
     return;
   }
