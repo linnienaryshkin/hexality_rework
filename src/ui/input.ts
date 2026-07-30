@@ -2,6 +2,7 @@ import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
 import { getLegalMoves, LegalMove, applyAction } from "../engine/game";
 import type { Action } from "../engine/game";
+import { playSelect } from "./sound";
 
 export interface InputState {
   selected: Hex | null;
@@ -14,7 +15,12 @@ export function createInputState(): InputState {
 }
 
 // gameChanged=true means engine state mutated (energy may have changed); false = input/hover only
-export type OnStateChange = (gameState: GameState, inputState: InputState, gameChanged?: boolean, action?: Action) => void;
+export type OnStateChange = (
+  gameState: GameState,
+  inputState: InputState,
+  gameChanged?: boolean,
+  action?: Action
+) => void;
 
 export function attachInput(
   svg: SVGSVGElement,
@@ -46,19 +52,18 @@ export function attachInput(
   });
 }
 
-function handleClick(
-  h: Hex,
-  game: GameState,
-  input: InputState,
-  onChange: OnStateChange
-): void {
+function handleClick(h: Hex, game: GameState, input: InputState, onChange: OnStateChange): void {
   if (game.winner !== null) return;
 
   // If something is selected, check if click is a legal action
   if (input.selected) {
     const matchingMove = input.legalMoves.find((m) => equals(m.to, h));
     if (matchingMove) {
-      const action: Action = { kind: matchingMove.kind, from: matchingMove.from, to: matchingMove.to };
+      const action: Action = {
+        kind: matchingMove.kind,
+        from: matchingMove.from,
+        to: matchingMove.to,
+      };
       const newGame = applyAction(game, action);
       onChange(newGame, { selected: null, legalMoves: [], hoveredHex: h }, true, action);
       return;
@@ -75,6 +80,7 @@ function handleClick(
   const piece = game.board.get(key(h));
   if (piece && piece.owner === game.currentPlayer) {
     const legalMoves = getLegalMoves(game, h);
+    playSelect();
     onChange(game, { selected: h, legalMoves, hoveredHex: h }, false);
     return;
   }

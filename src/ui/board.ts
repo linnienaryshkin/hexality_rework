@@ -32,10 +32,10 @@ const COLORS = {
 };
 
 const PIECE_EMOJI: Record<PieceType, string> = {
-  pawn:   "⚔️",
-  scout:  "🐴",
+  pawn: "⚔️",
+  scout: "🐴",
   warden: "🏹",
-  king:   "👑",
+  king: "👑",
 };
 
 // Owner indicator dot colors
@@ -59,7 +59,7 @@ export function renderBoard(
   svg: SVGSVGElement,
   state: GameState,
   opts: RenderOptions,
-  prevState?: GameState,
+  prevState?: GameState
 ): void {
   const hexes = boardHexes();
   const pixels = hexes.map((h) => toPixel(h, HEX_SIZE));
@@ -125,8 +125,12 @@ export function renderBoard(
     }
   }
 
-  const legalMoveKeys   = new Set(opts.legalMoves.filter(m => m.kind === "move").map(m => key(m.to)));
-  const legalAttackKeys = new Set(opts.legalMoves.filter(m => m.kind === "attack").map(m => key(m.to)));
+  const legalMoveKeys = new Set(
+    opts.legalMoves.filter((m) => m.kind === "move").map((m) => key(m.to))
+  );
+  const legalAttackKeys = new Set(
+    opts.legalMoves.filter((m) => m.kind === "attack").map((m) => key(m.to))
+  );
 
   // Update hex highlights
   for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
@@ -136,20 +140,38 @@ export function renderBoard(
     const poly = g.children[0] as SVGPolygonElement;
     const isStone = state.stones.has(hKey);
 
-    const isSwamp       = state.swamps.has(hKey);
-    const isSelected    = !isStone && opts.selected !== null && equals(h, opts.selected);
-    const isLegalMove   = !isStone && legalMoveKeys.has(hKey);
+    const isSwamp = state.swamps.has(hKey);
+    const isSelected = !isStone && opts.selected !== null && equals(h, opts.selected);
+    const isLegalMove = !isStone && legalMoveKeys.has(hKey);
     const isLegalAttack = !isStone && legalAttackKeys.has(hKey);
-    const isHovered     = !isStone && opts.hoveredHex !== null && equals(h, opts.hoveredHex);
+    const isHovered = !isStone && opts.hoveredHex !== null && equals(h, opts.hoveredHex);
 
-    let fill        = isStone ? COLORS.hex.stone   : isSwamp ? COLORS.hex.swamp   : COLORS.hex.default;
-    let stroke      = isStone ? COLORS.stroke.stone : isSwamp ? COLORS.stroke.swamp : COLORS.stroke.default;
+    let fill = isStone ? COLORS.hex.stone : isSwamp ? COLORS.hex.swamp : COLORS.hex.default;
+    let stroke = isStone
+      ? COLORS.stroke.stone
+      : isSwamp
+        ? COLORS.stroke.swamp
+        : COLORS.stroke.default;
     let strokeWidth = "1";
 
-    if (isLegalMove)   { fill = COLORS.hex.legalMove;   stroke = COLORS.stroke.legalMove;   strokeWidth = "2"; }
-    if (isLegalAttack) { fill = COLORS.hex.legalAttack; stroke = COLORS.stroke.legalAttack; strokeWidth = "2"; }
-    if (isSelected)    { fill = COLORS.hex.selected;    stroke = COLORS.stroke.selected;    strokeWidth = "2.5"; }
-    if (isHovered && !isSelected) { fill = COLORS.hex.hover; }
+    if (isLegalMove) {
+      fill = COLORS.hex.legalMove;
+      stroke = COLORS.stroke.legalMove;
+      strokeWidth = "2";
+    }
+    if (isLegalAttack) {
+      fill = COLORS.hex.legalAttack;
+      stroke = COLORS.stroke.legalAttack;
+      strokeWidth = "2";
+    }
+    if (isSelected) {
+      fill = COLORS.hex.selected;
+      stroke = COLORS.stroke.selected;
+      strokeWidth = "2.5";
+    }
+    if (isHovered && !isSelected) {
+      fill = COLORS.hex.hover;
+    }
 
     poly.setAttribute("fill", fill);
     poly.setAttribute("stroke", stroke);
@@ -189,7 +211,10 @@ export function renderBoard(
 
   for (const [id, g] of pieceEls) {
     if (!seenIds.has(id)) {
-      flashDeath(g, () => { g.remove(); pieceEls.delete(id); });
+      flashDeath(g, () => {
+        g.remove();
+        pieceEls.delete(id);
+      });
     }
   }
 
@@ -201,7 +226,15 @@ export function renderBoard(
     const selectedPiece = state.board.get(key(opts.selected));
     if (isLegalMoveDest && selectedPiece) {
       const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
-      const g = buildPieceEl(selectedPiece.type, selectedPiece.owner, "__ghost__", hovKey, x + ox, y + oy, 0);
+      const g = buildPieceEl(
+        selectedPiece.type,
+        selectedPiece.owner,
+        "__ghost__",
+        hovKey,
+        x + ox,
+        y + oy,
+        0
+      );
       g.style.opacity = "0.45";
       ghostLayer!.appendChild(g);
     }
@@ -279,7 +312,7 @@ function buildPieceEl(
   hKey: string,
   cx: number,
   cy: number,
-  timesUsed: number,
+  timesUsed: number
 ): SVGGElement {
   const g = createSVGEl("g");
   g.setAttribute("data-piece", id);
@@ -328,7 +361,11 @@ function createSVGEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTa
   return document.createElementNS("http://www.w3.org/2000/svg", tag);
 }
 
-export function renderHUD(container: HTMLElement, state: GameState, countdown: number | null): void {
+export function renderHUD(
+  container: HTMLElement,
+  state: GameState,
+  countdown: number | null
+): void {
   const p = state.currentPlayer;
   const energy = state.energy[p];
   const maxEnergy = state.maxEnergy[p];
@@ -339,9 +376,10 @@ export function renderHUD(container: HTMLElement, state: GameState, countdown: n
     "🔵".repeat(energy) +
     "⚫".repeat(maxEnergy - energy) +
     `<span style="opacity:0.25">${"🔵".repeat(MAX_MANA - maxEnergy)}</span>`;
-  const timerPart = countdown !== null
-    ? `&nbsp;·&nbsp;<span style="color:#ff6b35; font-style:italic;">⏳ ${countdown}s</span>`
-    : `&nbsp;·&nbsp;<span style="color:#4a3a2a;">⏳ 3s</span>`;
+  const timerPart =
+    countdown !== null
+      ? `&nbsp;·&nbsp;<span style="color:#ff6b35; font-style:italic;">⏳ ${countdown}s</span>`
+      : `&nbsp;·&nbsp;<span style="color:#4a3a2a;">⏳ 3s</span>`;
 
   container.innerHTML = `
     <span style="color:${color}; font-weight:bold">${playerLabel}</span>

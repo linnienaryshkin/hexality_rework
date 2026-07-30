@@ -9,10 +9,10 @@ export type Difficulty = "easy" | "medium" | "hard";
 
 const DEPTH: Record<Difficulty, number> = { easy: 1, medium: 3, hard: 5 };
 
-const WIN_SCORE   = 100_000;
-const ATTACK_SCORE =    500;
-const RESCUE_STEP  =     80;
-const KING_ADVANCE =     40;
+const WIN_SCORE = 100_000;
+const ATTACK_SCORE = 500;
+const RESCUE_STEP = 80;
+const KING_ADVANCE = 40;
 
 function findKingHex(state: GameState, owner: PlayerId): Hex | null {
   for (const [k, piece] of state.board) {
@@ -26,11 +26,11 @@ function findKingHex(state: GameState, owner: PlayerId): Hex | null {
 
 function evaluate(state: GameState, aiPlayer: PlayerId): number {
   if (state.winner === aiPlayer) return WIN_SCORE;
-  if (state.winner !== null)     return -WIN_SCORE;
+  if (state.winner !== null) return -WIN_SCORE;
 
   let score = 0;
   const humanPlayer = (1 - aiPlayer) as PlayerId;
-  const aiKingHex   = findKingHex(state, aiPlayer);
+  const aiKingHex = findKingHex(state, aiPlayer);
 
   for (const [k, piece] of state.board) {
     const [q, r] = k.split(",").map(Number);
@@ -86,7 +86,7 @@ function minimax(
   depth: number,
   alpha: number,
   beta: number,
-  maximizing: boolean,
+  maximizing: boolean
 ): number {
   if (state.winner !== null || depth === 0) return evaluate(state, aiPlayer);
 

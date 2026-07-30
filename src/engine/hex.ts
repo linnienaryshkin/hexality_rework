@@ -86,7 +86,7 @@ function round(h: { q: number; r: number }): Hex {
   const s = -h.q - h.r;
   let rq = Math.round(h.q);
   let rr = Math.round(h.r);
-  let rs = Math.round(s);
+  const rs = Math.round(s);
   const dq = Math.abs(rq - h.q);
   const dr = Math.abs(rr - h.r);
   const ds = Math.abs(rs - s);

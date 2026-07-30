@@ -3,9 +3,9 @@ import type { Hex } from "./hex";
 import { Piece, PlayerId } from "./pieces";
 
 export interface GameState {
-  board: Map<string, Piece>;        // hex key → piece
-  stones: Set<string>;              // hex keys that are impassable
-  swamps: Set<string>;              // hex keys that cost +1 move step to enter
+  board: Map<string, Piece>; // hex key → piece
+  stones: Set<string>; // hex keys that are impassable
+  swamps: Set<string>; // hex keys that cost +1 move step to enter
   energy: [number, number];
   maxEnergy: [number, number];
   usedThisTurn: Map<string, number>; // piece id → times used this turn

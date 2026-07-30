@@ -1,6 +1,14 @@
 import { Hex, hex, equals, range, key, neighbors } from "./hex";
 import { Piece, PieceType, PlayerId, ENERGY_COSTS, MOVE_RANGE, ATTACK_RANGE } from "./pieces";
-import { GameState, pieceAt, placePiece, removePiece, spendEnergy, recordUse, useCount } from "./state";
+import {
+  GameState,
+  pieceAt,
+  placePiece,
+  removePiece,
+  spendEnergy,
+  recordUse,
+  useCount,
+} from "./state";
 
 export type ActionKind = "move" | "attack" | "end-turn";
 
@@ -34,16 +42,22 @@ export function isOnBoard(h: Hex): boolean {
 
 // Symmetric stone pairs — mirrored so neither side is disadvantaged
 const STONE_HEXES: Hex[] = [
-  hex(-2, 0), hex(2, 0),   // left/right flanks
-  hex(-1, 2), hex(1, -2),  // mid-field diagonals
-  hex(2, -4), hex(-2, 4),  // deep flanks near kings (but not blocking them)
-  hex(0, 2),  hex(0, -2),  // center corridor blockers
+  hex(-2, 0),
+  hex(2, 0), // left/right flanks
+  hex(-1, 2),
+  hex(1, -2), // mid-field diagonals
+  hex(2, -4),
+  hex(-2, 4), // deep flanks near kings (but not blocking them)
+  hex(0, 2),
+  hex(0, -2), // center corridor blockers
 ];
 
 // Symmetric swamp pairs — cost +1 move step to enter
 const SWAMP_HEXES: Hex[] = [
-  hex(-1, -1), hex(1, 1),  // center-zone flanks
-  hex(2, -2),  hex(-2, 2), // mid-field diagonals
+  hex(-1, -1),
+  hex(1, 1), // center-zone flanks
+  hex(2, -2),
+  hex(-2, 2), // mid-field diagonals
 ];
 
 function makeStones(): Set<string> {
@@ -74,20 +88,20 @@ export function createInitialState(): GameState {
   };
 
   // Player 0 (Kingdom) — bottom half, king captured in enemy backline
-  state = placePiece(state, hex(0, -4),  makePiece("king",   0, 0));
-  state = placePiece(state, hex(-2, 3),  makePiece("pawn",   0, 0));
-  state = placePiece(state, hex(-1, 3),  makePiece("pawn",   0, 1));
-  state = placePiece(state, hex(0, 3),   makePiece("warden", 0, 0));
-  state = placePiece(state, hex(1, 2),   makePiece("scout",  0, 0));
-  state = placePiece(state, hex(2, 1),   makePiece("pawn",   0, 2));
+  state = placePiece(state, hex(0, -4), makePiece("king", 0, 0));
+  state = placePiece(state, hex(-2, 3), makePiece("pawn", 0, 0));
+  state = placePiece(state, hex(-1, 3), makePiece("pawn", 0, 1));
+  state = placePiece(state, hex(0, 3), makePiece("warden", 0, 0));
+  state = placePiece(state, hex(1, 2), makePiece("scout", 0, 0));
+  state = placePiece(state, hex(2, 1), makePiece("pawn", 0, 2));
 
   // Player 1 (Dominion) — top half, king captured in enemy backline
-  state = placePiece(state, hex(0, 4),   makePiece("king",   1, 0));
-  state = placePiece(state, hex(2, -3),  makePiece("pawn",   1, 0));
-  state = placePiece(state, hex(1, -3),  makePiece("pawn",   1, 1));
-  state = placePiece(state, hex(0, -3),  makePiece("warden", 1, 0));
-  state = placePiece(state, hex(-1, -2), makePiece("scout",  1, 0));
-  state = placePiece(state, hex(-2, -1), makePiece("pawn",   1, 2));
+  state = placePiece(state, hex(0, 4), makePiece("king", 1, 0));
+  state = placePiece(state, hex(2, -3), makePiece("pawn", 1, 0));
+  state = placePiece(state, hex(1, -3), makePiece("pawn", 1, 1));
+  state = placePiece(state, hex(0, -3), makePiece("warden", 1, 0));
+  state = placePiece(state, hex(-1, -2), makePiece("scout", 1, 0));
+  state = placePiece(state, hex(-2, -1), makePiece("pawn", 1, 2));
 
   return state;
 }
@@ -114,7 +128,7 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
   const moves: LegalMove[] = [];
   const used = useCount(state, piece.id);
 
-  const moveCost   = actionCost(ENERGY_COSTS[piece.type].move, used);
+  const moveCost = actionCost(ENERGY_COSTS[piece.type].move, used);
   const attackCost = actionCost(ENERGY_COSTS[piece.type].attack, used);
 
   if (energy >= moveCost) {
@@ -130,7 +144,7 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
   }
 
   if (attackCost > 0 && energy >= attackCost) {
-    const candidates = range(from, ATTACK_RANGE[piece.type]).filter(h => !equals(h, from));
+    const candidates = range(from, ATTACK_RANGE[piece.type]).filter((h) => !equals(h, from));
     for (const to of candidates) {
       if (!isOnBoard(to)) continue;
       const target = pieceAt(state, to);

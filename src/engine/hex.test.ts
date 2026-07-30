@@ -1,15 +1,5 @@
 import { describe, it, expect } from "vitest";
-import {
-  hex,
-  equals,
-  distance,
-  neighbors,
-  ring,
-  range,
-  toPixel,
-  fromPixel,
-  key,
-} from "./hex";
+import { hex, equals, distance, neighbors, ring, range, toPixel, fromPixel, key } from "./hex";
 
 describe("equals", () => {
   it("same coords", () => expect(equals(hex(1, 2), hex(1, 2))).toBe(true));
@@ -26,9 +16,7 @@ describe("distance", () => {
 describe("neighbors", () => {
   it("returns 6 neighbors", () => expect(neighbors(hex(0, 0))).toHaveLength(6));
   it("all are distance 1", () => {
-    neighbors(hex(3, -2)).forEach((n) =>
-      expect(distance(hex(3, -2), n)).toBe(1)
-    );
+    neighbors(hex(3, -2)).forEach((n) => expect(distance(hex(3, -2), n)).toBe(1));
   });
 });
 
@@ -37,9 +25,7 @@ describe("ring", () => {
   it("radius 1 has 6", () => expect(ring(hex(0, 0), 1)).toHaveLength(6));
   it("radius 2 has 12", () => expect(ring(hex(0, 0), 2)).toHaveLength(12));
   it("all at correct distance", () => {
-    ring(hex(0, 0), 3).forEach((h) =>
-      expect(distance(hex(0, 0), h)).toBe(3)
-    );
+    ring(hex(0, 0), 3).forEach((h) => expect(distance(hex(0, 0), h)).toBe(3));
   });
 });
 

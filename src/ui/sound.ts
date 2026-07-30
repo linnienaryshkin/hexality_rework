@@ -1,0 +1,109 @@
+let ctx: AudioContext | null = null;
+
+function getCtx(): AudioContext {
+  if (!ctx) ctx = new AudioContext();
+  // Resume if browser suspended it before a user gesture
+  if (ctx.state === "suspended") ctx.resume();
+  return ctx;
+}
+
+function gain(ac: AudioContext, value: number): GainNode {
+  const g = ac.createGain();
+  g.gain.value = value;
+  g.connect(ac.destination);
+  return g;
+}
+
+export function playMove() {
+  const ac = getCtx();
+  const g = gain(ac, 0.18);
+  const osc = ac.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(520, ac.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(320, ac.currentTime + 0.12);
+  g.gain.setValueAtTime(0.18, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.12);
+  osc.connect(g);
+  osc.start();
+  osc.stop(ac.currentTime + 0.13);
+}
+
+export function playAttack() {
+  const ac = getCtx();
+  // Low thud
+  const g1 = gain(ac, 0.5);
+  const osc = ac.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(180, ac.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(60, ac.currentTime + 0.15);
+  g1.gain.setValueAtTime(0.5, ac.currentTime);
+  g1.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.15);
+  osc.connect(g1);
+  osc.start();
+  osc.stop(ac.currentTime + 0.16);
+
+  // Short noise burst
+  const bufLen = ac.sampleRate * 0.06;
+  const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+  const noise = ac.createBufferSource();
+  noise.buffer = buf;
+  const g2 = gain(ac, 0.25);
+  g2.gain.setValueAtTime(0.25, ac.currentTime);
+  g2.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.06);
+  noise.connect(g2);
+  noise.start();
+}
+
+export function playSelect() {
+  const ac = getCtx();
+  const g = gain(ac, 0.1);
+  const osc = ac.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(900, ac.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(1100, ac.currentTime + 0.05);
+  g.gain.setValueAtTime(0.1, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.06);
+  osc.connect(g);
+  osc.start();
+  osc.stop(ac.currentTime + 0.07);
+}
+
+export function playEndTurn() {
+  const ac = getCtx();
+  // Two descending tones
+  [
+    [440, 0],
+    [330, 0.08],
+  ].forEach(([freq, delay]) => {
+    const g = gain(ac, 0.12);
+    const osc = ac.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0.12, ac.currentTime + delay);
+    g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + delay + 0.1);
+    osc.connect(g);
+    osc.start(ac.currentTime + delay);
+    osc.stop(ac.currentTime + delay + 0.11);
+  });
+}
+
+export function playWin() {
+  const ac = getCtx();
+  // Short triumphant arpeggio: C E G C
+  const freqs = [523, 659, 784, 1047];
+  freqs.forEach((freq, i) => {
+    const t = ac.currentTime + i * 0.13;
+    const g = gain(ac, 0);
+    const osc = ac.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.28, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(g);
+    osc.start(t);
+    osc.stop(t + 0.3);
+  });
+}

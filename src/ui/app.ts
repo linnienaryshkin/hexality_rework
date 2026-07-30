@@ -4,9 +4,13 @@ import { GameState } from "../engine/state";
 import { renderBoard, renderHUD, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
+import { playMove, playAttack, playEndTurn, playWin } from "./sound";
 
 const PIECE_ICON: Record<string, string> = {
-  pawn: "⚔️", scout: "🐴", warden: "🏹", king: "👑",
+  pawn: "⚔️",
+  scout: "🐴",
+  warden: "🏹",
+  king: "👑",
 };
 const PLAYER_LABEL = ["Kingdom", "Dominion"];
 const PLAYER_COLOR = ["#b07aff", "#ff8c42"];
@@ -37,8 +41,8 @@ function describeAction(before: GameState, after: GameState, action: Action): st
 }
 
 // Per-player AI flags and difficulty: index 0 = Kingdom (purple), index 1 = Dominion (orange)
-const aiEnabled: [boolean, boolean]       = [false, true];
-const aiDifficulty: [Difficulty, Difficulty] = ["easy", "easy"];
+const aiEnabled: [boolean, boolean] = [false, true];
+const aiDifficulty: [Difficulty, Difficulty] = ["medium", "medium"];
 
 let gameState: GameState = createInitialState();
 let inputState: InputState = createInputState();
@@ -53,8 +57,14 @@ let countdown: ReturnType<typeof setInterval> | null = null;
 let countdownSecsLeft = 0;
 
 function clearAutoEnd() {
-  if (autoEndTimer) { clearTimeout(autoEndTimer);  autoEndTimer = null; }
-  if (countdown)    { clearInterval(countdown);    countdown = null; }
+  if (autoEndTimer) {
+    clearTimeout(autoEndTimer);
+    autoEndTimer = null;
+  }
+  if (countdown) {
+    clearInterval(countdown);
+    countdown = null;
+  }
   countdownSecsLeft = 0;
   renderHUD(hud, gameState, null);
 }
@@ -99,8 +109,12 @@ function doEndTurn() {
   onChange(endTurn(gameState), createInputState());
 }
 
-function getGame() { return gameState; }
-function getInput() { return inputState; }
+function getGame() {
+  return gameState;
+}
+function getInput() {
+  return inputState;
+}
 
 function onChange(newGame: GameState, newInput: InputState, gameChanged = true, action?: Action) {
   if (action) lastAction = action;
@@ -114,6 +128,17 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
     const desc = describeAction(prevState, gameState, lastAction);
     const isEvent = gameState.winner !== null;
     appendLog(desc, p, isEvent);
+
+    if (gameState.winner !== null) {
+      playWin();
+    } else if (lastAction.kind === "move") {
+      playMove();
+    } else if (lastAction.kind === "attack") {
+      playAttack();
+    } else if (lastAction.kind === "end-turn") {
+      playEndTurn();
+    }
+
     lastAction = null;
   }
 
@@ -194,7 +219,8 @@ boardCol.appendChild(svg);
 
 // board controls row
 const controls = document.createElement("div");
-controls.style.cssText = "margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center;";
+controls.style.cssText =
+  "margin-top:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center;";
 boardCol.appendChild(controls);
 
 const endTurnBtn = document.createElement("button");
@@ -228,7 +254,10 @@ const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
 restartBtn.className = "btn-new-game";
 restartBtn.addEventListener("click", () => {
-  if (aiThinkTimer) { clearTimeout(aiThinkTimer); aiThinkTimer = null; }
+  if (aiThinkTimer) {
+    clearTimeout(aiThinkTimer);
+    aiThinkTimer = null;
+  }
   clearAutoEnd();
   resetBoardCache();
   clearLog();
@@ -274,14 +303,14 @@ function makeAIControls(player: 0 | 1, label: string, color: string) {
     db.className = "btn-diff";
     db.style.cssText = `color:${color}; border-color:${color};`;
     function refreshDiff() {
-      db.style.opacity    = aiDifficulty[player] === d ? "1"    : "0.28";
+      db.style.opacity = aiDifficulty[player] === d ? "1" : "0.28";
       db.style.fontWeight = aiDifficulty[player] === d ? "bold" : "normal";
     }
     db.addEventListener("click", () => {
       aiDifficulty[player] = d;
       diffWrap.querySelectorAll("button").forEach((b, i) => {
         const dd = difficulties[i];
-        (b as HTMLButtonElement).style.opacity    = dd === d ? "1"    : "0.28";
+        (b as HTMLButtonElement).style.opacity = dd === d ? "1" : "0.28";
         (b as HTMLButtonElement).style.fontWeight = dd === d ? "bold" : "normal";
       });
     });
@@ -307,8 +336,8 @@ logBox.appendChild(turnLog);
 
 function appendLog(text: string, player?: number, isEvent?: boolean) {
   const line = document.createElement("div");
-  line.className = "log-line" +
-    (isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "");
+  line.className =
+    "log-line" + (isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "");
   line.innerHTML = text;
   turnLog.appendChild(line);
   turnLog.scrollTop = turnLog.scrollHeight;
@@ -323,12 +352,12 @@ const legendBox = sideSection("Pieces");
 sidebar.appendChild(legendBox);
 
 const legendRows: [string, string, string][] = [
-  ["⚔️", "Pawn",   "mv 1 · atk adj · 1/1"],
-  ["🐴", "Scout",  "mv 3 · no atk · 1"],
+  ["⚔️", "Pawn", "mv 1 · atk adj · 1/1"],
+  ["🐴", "Scout", "mv 3 · no atk · 1"],
   ["🏹", "Warden", "mv 1 · rng 2 · 2/2"],
-  ["👑", "King",   "mv 1 · no atk · 3"],
-  ["🌿", "Swamp",  "+1 step to enter"],
-  ["🪨", "Stone",  "impassable"],
+  ["👑", "King", "mv 1 · no atk · 3"],
+  ["🌿", "Swamp", "+1 step to enter"],
+  ["🪨", "Stone", "impassable"],
 ];
 for (const [icon, name, stat] of legendRows) {
   const row = document.createElement("div");
