@@ -64,11 +64,19 @@
         display: flex;
         flex-direction: row;
         align-items: center;
-        gap: 12px;
-        padding: 10px 24px;
-        min-height: 48px;
+        gap: 0;
+        padding: 6px 16px 6px 24px;
+        min-height: 52px;
         background: linear-gradient(180deg, #1e0e04f2 0%, #120800f0 100%);
         backdrop-filter: blur(8px);
+      }
+
+      .mana-strip-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
       }
 
       .mana-strip[data-player="1"] {
@@ -233,55 +241,66 @@
         color: #c8b888;
       }
 
-      /* ── Right panel — End Turn, middle right ────────────────────── */
-      .sidebar-right {
-        position: absolute;
-        right: 12px;
-        top: 50%;
-        transform: translateY(-50%);
-        width: 110px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        pointer-events: none;
-      }
-
-      .btn-end-turn {
+      /* ── Turn clock button — inside each player bar ─────────────── */
+      .turn-clock-btn {
         pointer-events: all;
-        width: 100%;
+        background: none;
+        border: none;
+        padding: 0;
+        margin-left: auto;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        border-radius: 50%;
+        transition: filter 0.15s, transform 0.1s;
         position: relative;
-        overflow: hidden;
-        padding: 10px 8px;
-        font-size: 0.78rem;
-        letter-spacing: 0.05em;
-        line-height: 1.3;
-        text-align: center;
+        width: 44px;
+        height: 44px;
       }
 
-      .btn-end-turn .timer-bar {
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        height: 3px;
-        background: #ff8c42;
-        border-radius: 0 0 5px 5px;
-        transition: width 0.9s linear;
-        pointer-events: none;
+      .turn-clock-btn:hover {
+        filter: brightness(1.3);
       }
 
-      .btn-end-turn .timer-text {
-        display: block;
-        font-size: 0.6rem;
-        opacity: 0.75;
-        margin-top: 2px;
-        letter-spacing: 0.04em;
-        color: #ff9c50;
-        min-height: 0.85em;
+      .turn-clock-btn:active {
+        transform: translateY(1px) scale(0.96);
       }
 
-      .sidebar-countdown {
-        display: none;
+      .turn-clock-btn:disabled {
+        opacity: 0.25;
+        cursor: default;
+        filter: none;
       }
+
+      .turn-clock-btn svg {
+        overflow: visible;
+      }
+
+      /* arc that drains as time runs out */
+      .clock-arc {
+        transition: stroke-dashoffset 0.9s linear, stroke 0.3s;
+      }
+
+      .clock-urgent .clock-arc {
+        stroke: #ff4422 !important;
+        filter: drop-shadow(0 0 4px #ff442280);
+      }
+
+      @keyframes clock-pulse {
+        from { opacity: 1; }
+        to   { opacity: 0.5; }
+      }
+
+      .clock-urgent .clock-label {
+        animation: clock-pulse 0.4s ease-in-out infinite alternate;
+        fill: #ff5533 !important;
+      }
+
+      /* ── Legacy sidebar-right — now hidden, kept for compat ──────── */
+      .sidebar-right { display: none; }
+      .btn-end-turn, .sidebar-countdown { display: none; }
 
       @keyframes pulse-gold {
         from {

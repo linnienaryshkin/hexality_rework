@@ -17,6 +17,8 @@ const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
 const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
 const MAX_MANA = 10;
 const LOG_STRIP_LINES = 5;
+const TURN_SECONDS = 60;
+const URGENT_SECONDS = 3;
 
 function describeAction(before: GameState, after: GameState, action: Action): string {
   const p = before.currentPlayer;
@@ -73,6 +75,7 @@ let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
 let autoEndInterval: ReturnType<typeof setInterval> | null = null;
 let countdownSecsLeft = 0;
+let turnTimerTotal = TURN_SECONDS; // how many seconds the current countdown started from
 
 let endTurnArmed = false;
 
@@ -86,6 +89,7 @@ function clearAutoEnd() {
     autoEndInterval = null;
   }
   countdownSecsLeft = 0;
+  turnTimerTotal = TURN_SECONDS;
   renderStrips();
 }
 
@@ -105,20 +109,38 @@ function scheduleAIStep() {
   }, 450);
 }
 
-function startAutoEnd() {
+function startTurnClock(seconds: number) {
   clearAutoEnd();
-  countdownSecsLeft = 3;
+  countdownSecsLeft = seconds;
+  turnTimerTotal = seconds;
   renderStrips();
 
   autoEndInterval = setInterval(() => {
-    countdownSecsLeft--;
+    countdownSecsLeft = Math.max(0, countdownSecsLeft - 1);
     renderStrips();
   }, 1000);
 
   autoEndTimer = setTimeout(() => {
     clearAutoEnd();
     doEndTurn();
-  }, 3000);
+  }, seconds * 1000);
+}
+
+function startAutoEnd() {
+  clearAutoEnd();
+  countdownSecsLeft = URGENT_SECONDS;
+  turnTimerTotal = TURN_SECONDS; // keep 60 as the max so the arc position is consistent
+  renderStrips();
+
+  autoEndInterval = setInterval(() => {
+    countdownSecsLeft = Math.max(0, countdownSecsLeft - 1);
+    renderStrips();
+  }, 1000);
+
+  autoEndTimer = setTimeout(() => {
+    clearAutoEnd();
+    doEndTurn();
+  }, URGENT_SECONDS * 1000);
 }
 
 function doEndTurn() {
@@ -179,10 +201,13 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
       scheduleAIStep();
       return;
     }
+    const turnChanged = prevState?.currentPlayer !== gameState.currentPlayer;
     if (gameState.energy[gameState.currentPlayer] === 0) {
+      // Mana exhausted — switch to urgent 3s countdown (replaces any running 60s clock)
       startAutoEnd();
-    } else {
-      clearAutoEnd();
+    } else if (turnChanged || autoEndTimer === null) {
+      // New turn or first render — start the 60s clock
+      startTurnClock(TURN_SECONDS);
     }
   }
 }
@@ -195,9 +220,10 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
   if (!piece || piece.owner !== p) return null;
   const used = gameState.usedThisTurn.get(piece.id) ?? 0;
   const moveCost = actionCost(ENERGY_COSTS[piece.type].move, used);
-  const attackCost = ENERGY_COSTS[piece.type].attack > 0
-    ? actionCost(ENERGY_COSTS[piece.type].attack, used)
-    : Infinity;
+  const attackCost =
+    ENERGY_COSTS[piece.type].attack > 0
+      ? actionCost(ENERGY_COSTS[piece.type].attack, used)
+      : Infinity;
   return Math.min(moveCost, attackCost);
 }
 
@@ -220,14 +246,10 @@ function renderStrips() {
   const cost = pendingCost();
   renderManaStrip(strip1, 1, gameState, cost);
   renderManaStrip(strip0, 0, gameState, cost);
+  const active = gameState.currentPlayer;
   const secs = autoEndTimer !== null ? countdownSecsLeft : null;
-  if (secs !== null) {
-    endTurnTimerText.textContent = `auto-ending in ${secs}s`;
-    endTurnTimerBar.style.width = `${(secs / 3) * 100}%`;
-  } else {
-    endTurnTimerText.textContent = "";
-    endTurnTimerBar.style.width = "0%";
-  }
+  updateClock(clockBtn0, 0, active, secs, turnTimerTotal);
+  updateClock(clockBtn1, 1, active, secs, turnTimerTotal);
 }
 
 function renderManaStrip(
@@ -293,7 +315,119 @@ const uiOverlay = document.createElement("div");
 uiOverlay.className = "ui-overlay";
 document.body.appendChild(uiOverlay);
 
-function makeManaStrip(player: 0 | 1): HTMLElement {
+const CLOCK_R = 16; // SVG clock circle radius
+const CLOCK_CIRC = 2 * Math.PI * CLOCK_R;
+
+function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVGTextElement } {
+  const ns = "http://www.w3.org/2000/svg";
+  const size = 44;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  const svgEl = document.createElementNS(ns, "svg") as SVGSVGElement;
+  svgEl.setAttribute("width", String(size));
+  svgEl.setAttribute("height", String(size));
+  svgEl.setAttribute("viewBox", `0 0 ${size} ${size}`);
+
+  // Background track
+  const track = document.createElementNS(ns, "circle");
+  track.setAttribute("cx", String(cx));
+  track.setAttribute("cy", String(cy));
+  track.setAttribute("r", String(CLOCK_R));
+  track.setAttribute("fill", "none");
+  track.setAttribute("stroke", "#2e1a08");
+  track.setAttribute("stroke-width", "3");
+  svgEl.appendChild(track);
+
+  // Progress arc
+  const arc = document.createElementNS(ns, "circle") as SVGCircleElement;
+  arc.setAttribute("cx", String(cx));
+  arc.setAttribute("cy", String(cy));
+  arc.setAttribute("r", String(CLOCK_R));
+  arc.setAttribute("fill", "none");
+  arc.setAttribute("stroke", "#f5c842");
+  arc.setAttribute("stroke-width", "3");
+  arc.setAttribute("stroke-linecap", "round");
+  arc.setAttribute("stroke-dasharray", String(CLOCK_CIRC));
+  arc.setAttribute("stroke-dashoffset", "0");
+  arc.setAttribute("transform", `rotate(-90 ${cx} ${cy})`);
+  arc.classList.add("clock-arc");
+  svgEl.appendChild(arc);
+
+  // Center label
+  const label = document.createElementNS(ns, "text") as SVGTextElement;
+  label.setAttribute("x", String(cx));
+  label.setAttribute("y", String(cy + 5));
+  label.setAttribute("text-anchor", "middle");
+  label.setAttribute("font-family", "Georgia, serif");
+  label.setAttribute("font-size", "11");
+  label.setAttribute("fill", "#f5c842");
+  label.classList.add("clock-label");
+  label.textContent = "⏭";
+  svgEl.appendChild(label);
+
+  return { svg: svgEl, arc, label };
+}
+
+function makeClockBtn(player: 0 | 1): {
+  btn: HTMLButtonElement;
+  arc: SVGCircleElement;
+  label: SVGTextElement;
+} {
+  const btn = document.createElement("button");
+  btn.className = "turn-clock-btn";
+  btn.title = "End Turn";
+
+  const { svg: svgEl, arc, label } = makeClockSVG();
+  btn.appendChild(svgEl);
+
+  btn.addEventListener("click", () => {
+    if (gameState.currentPlayer !== player || gameState.winner !== null) return;
+    armOrFireEndTurn();
+  });
+
+  return { btn, arc, label };
+}
+
+function updateClock(
+  ctx: { btn: HTMLButtonElement; arc: SVGCircleElement; label: SVGTextElement },
+  player: 0 | 1,
+  activePlayer: 0 | 1,
+  secsLeft: number | null,
+  total: number
+) {
+  const isActive = player === activePlayer && gameState.winner === null;
+  ctx.btn.disabled = !isActive;
+
+  if (!isActive || secsLeft === null) {
+    // Inactive player: show skip icon, full arc
+    ctx.arc.setAttribute("stroke-dashoffset", "0");
+    ctx.arc.setAttribute("stroke", "#2e1a08");
+    ctx.label.textContent = "⏭";
+    ctx.label.setAttribute("fill", "#3a2010");
+    ctx.label.setAttribute("font-size", "11");
+    ctx.btn.classList.remove("clock-urgent");
+    return;
+  }
+
+  const fraction = secsLeft / total;
+  const offset = CLOCK_CIRC * (1 - fraction);
+  ctx.arc.setAttribute("stroke-dashoffset", String(offset));
+
+  const isUrgent = total <= URGENT_SECONDS || endTurnArmed;
+  ctx.btn.classList.toggle("clock-urgent", isUrgent);
+
+  const color = isUrgent ? "#ff4422" : secsLeft <= 10 ? "#ff9c3a" : "#f5c842";
+  ctx.arc.setAttribute("stroke", color);
+  ctx.label.setAttribute("fill", color);
+  ctx.label.textContent = "⏭";
+  ctx.label.setAttribute("font-size", "11");
+}
+
+function makeManaStrip(player: 0 | 1): {
+  strip: HTMLElement;
+  clockCtx: { btn: HTMLButtonElement; arc: SVGCircleElement; label: SVGTextElement };
+} {
   const strip = document.createElement("div");
   strip.className = "mana-strip";
   strip.dataset["player"] = String(player);
@@ -323,17 +457,24 @@ function makeManaStrip(player: 0 | 1): HTMLElement {
   pipsRow.appendChild(pips);
   pipsRow.appendChild(need);
 
-  strip.appendChild(top);
-  strip.appendChild(pipsRow);
-  return strip;
+  const clockCtx = makeClockBtn(player);
+
+  const content = document.createElement("div");
+  content.className = "mana-strip-content";
+  content.appendChild(top);
+  content.appendChild(pipsRow);
+
+  strip.appendChild(content);
+  strip.appendChild(clockCtx.btn);
+  return { strip, clockCtx };
 }
 
 // Player 1 bar — top
-const strip1 = makeManaStrip(1);
+const { strip: strip1, clockCtx: clockBtn1 } = makeManaStrip(1);
 uiOverlay.appendChild(strip1);
 
 // Player 0 bar — bottom
-const strip0 = makeManaStrip(0);
+const { strip: strip0, clockCtx: clockBtn0 } = makeManaStrip(0);
 uiOverlay.appendChild(strip0);
 
 // Clicking either player name opens the menu
@@ -360,36 +501,9 @@ logStripLines.className = "log-strip-lines";
 logStrip.appendChild(logStripLines);
 sidebar.appendChild(logStrip);
 
-// Right panel — End Turn + countdown, vertically centered
-const rightSidebar = document.createElement("div");
-rightSidebar.className = "sidebar-right";
-uiOverlay.appendChild(rightSidebar);
-
-const sidebarCountdown = document.createElement("div");
-sidebarCountdown.className = "sidebar-countdown hidden";
-rightSidebar.appendChild(sidebarCountdown);
-
-const endTurnBtn = document.createElement("button");
-endTurnBtn.className = "btn-end-turn";
-rightSidebar.appendChild(endTurnBtn);
-
-const endTurnLabel = document.createElement("span");
-endTurnLabel.textContent = "⏭ End Turn";
-endTurnBtn.appendChild(endTurnLabel);
-
-const endTurnTimerText = document.createElement("span");
-endTurnTimerText.className = "timer-text";
-endTurnBtn.appendChild(endTurnTimerText);
-
-const endTurnTimerBar = document.createElement("div");
-endTurnTimerBar.className = "timer-bar";
-endTurnTimerBar.style.width = "0%";
-endTurnBtn.appendChild(endTurnTimerBar);
-
 function resetEndTurnArmed() {
   endTurnArmed = false;
-  endTurnBtn.classList.remove("armed");
-  endTurnLabel.textContent = "⏭ End Turn";
+  renderStrips();
   if (menuEndTurnBtn) {
     menuEndTurnBtn.classList.remove("armed");
     const sp = menuEndTurnBtn.querySelector("span");
@@ -403,12 +517,9 @@ function armOrFireEndTurn() {
     doEndTurn();
   } else {
     endTurnArmed = true;
-    endTurnBtn.classList.add("armed");
-    endTurnLabel.textContent = "⏭ Confirm?";
+    renderStrips();
   }
 }
-
-endTurnBtn.addEventListener("click", armOrFireEndTurn);
 
 // --- Overlays ---
 
@@ -505,14 +616,12 @@ menuEndTurnBtn.className = "btn-end-turn";
 menuEndTurnBtn.style.cssText = "width:100%; position:relative; overflow:hidden;";
 menuEndTurnBtn.innerHTML = `<span>⏭ End Turn</span>`;
 menuEndTurnBtn.addEventListener("click", () => {
-  // Same arm/fire logic as the main button — but stays in menu until confirmed
   if (gameState.energy[gameState.currentPlayer] === 0 || endTurnArmed) {
     settingsOverlay.classList.remove("open");
     resetEndTurnArmed();
     doEndTurn();
   } else {
     endTurnArmed = true;
-    endTurnBtn.classList.add("armed");
     menuEndTurnBtn.querySelector("span")!.textContent = "⏭ Confirm?";
     menuEndTurnBtn.classList.add("armed");
   }
@@ -635,7 +744,6 @@ function clearLog() {
 function render() {
   renderBoard(svg, gameState, inputState, prevState);
   renderStrips();
-  endTurnBtn.disabled = gameState.winner !== null;
 }
 
 // --- Input + keyboard ---
