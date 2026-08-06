@@ -280,7 +280,7 @@
 
       /* arc that drains as time runs out */
       .clock-arc {
-        transition: stroke-dashoffset 0.9s linear, stroke 0.3s;
+        transition: stroke-dashoffset 0.15s linear, stroke 0.3s;
       }
 
       .clock-urgent .clock-arc {
@@ -298,9 +298,20 @@
         fill: #ff5533 !important;
       }
 
+      @keyframes clock-highlight-pulse {
+        0%   { box-shadow: 0 0 6px 2px #f5c84280; }
+        50%  { box-shadow: 0 0 14px 5px #f5c842cc; }
+        100% { box-shadow: 0 0 6px 2px #f5c84280; }
+      }
+
+      .clock-highlight {
+        animation: clock-highlight-pulse 0.8s ease-in-out infinite;
+        border-radius: 50%;
+      }
+
       /* ── Legacy sidebar-right — now hidden, kept for compat ──────── */
       .sidebar-right { display: none; }
-      .btn-end-turn, .sidebar-countdown { display: none; }
+      .sidebar-countdown { display: none; }
 
       @keyframes pulse-gold {
         from {

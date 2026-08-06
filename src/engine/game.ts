@@ -356,3 +356,12 @@ export function endTurn(state: GameState): GameState {
     warDrumActive: new Set(),
   };
 }
+
+export function hasAnyLegalMove(state: GameState): boolean {
+  for (const [k, piece] of state.board) {
+    if (piece.owner !== state.currentPlayer) continue;
+    const [q, r] = k.split(",").map(Number);
+    if (getLegalMoves(state, { q, r }).length > 0) return true;
+  }
+  return false;
+}

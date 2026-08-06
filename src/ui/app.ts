@@ -1,4 +1,10 @@
-import { createInitialState, endTurn, applyAction, actionCost } from "../engine/game";
+import {
+  createInitialState,
+  endTurn,
+  applyAction,
+  actionCost,
+  hasAnyLegalMove,
+} from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
 import { PIECE_DEFS } from "../engine/pieces";
@@ -11,7 +17,7 @@ const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
 const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
 const MAX_MANA = 6;
 const LOG_STRIP_LINES = 5;
-const TURN_SECONDS = 60;
+const TOTAL_TIME_MS = 5 * 60 * 1000;
 const URGENT_SECONDS = 3;
 
 function describeAction(before: GameState, after: GameState, action: Action): string {
@@ -62,25 +68,76 @@ let prevState: GameState | undefined;
 let lastAction: Action | null = null;
 let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 
+let playerTimeMs: [number, number] = [TOTAL_TIME_MS, TOTAL_TIME_MS];
+let clockInterval: ReturnType<typeof setInterval> | null = null;
+let lastTickTime: number = 0;
+let clockRunning = false;
+
 let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
-let autoEndInterval: ReturnType<typeof setInterval> | null = null;
-let countdownSecsLeft = 0;
-let turnTimerTotal = TURN_SECONDS;
+let noMovesHighlight = false;
 
 let endTurnArmed = false;
 
-function clearAutoEnd() {
+function startChessClock() {
+  if (clockInterval) return;
+  lastTickTime = performance.now();
+  clockRunning = true;
+  clockInterval = setInterval(() => {
+    const now = performance.now();
+    const elapsed = now - lastTickTime;
+    lastTickTime = now;
+    const p = gameState.currentPlayer;
+    playerTimeMs[p] = Math.max(0, playerTimeMs[p] - elapsed);
+    renderStrips();
+    if (playerTimeMs[p] <= 0) {
+      stopChessClock();
+      clearAutoEndTimer();
+      const winner = (p === 0 ? 1 : 0) as 0 | 1;
+      gameState = { ...gameState, winner };
+      playWin();
+      render();
+      renderStrips();
+      appendLog(
+        `<span style="color:${PLAYER_COLOR[winner]}">${PLAYER_LABEL[winner]}</span> wins — opponent ran out of time!`,
+        "⏱ time out",
+        undefined,
+        true
+      );
+    }
+  }, 100);
+}
+
+function stopChessClock() {
+  if (clockInterval) {
+    clearInterval(clockInterval);
+    clockInterval = null;
+  }
+  clockRunning = false;
+}
+
+function resetChessClocks() {
+  stopChessClock();
+  playerTimeMs = [TOTAL_TIME_MS, TOTAL_TIME_MS];
+  clearAutoEndTimer();
+}
+
+function clearAutoEndTimer() {
   if (autoEndTimer) {
     clearTimeout(autoEndTimer);
     autoEndTimer = null;
   }
-  if (autoEndInterval) {
-    clearInterval(autoEndInterval);
-    autoEndInterval = null;
-  }
-  countdownSecsLeft = 0;
-  turnTimerTotal = TURN_SECONDS;
+  noMovesHighlight = false;
+}
+
+function startNoMovesAutoEnd() {
+  if (autoEndTimer) return;
+  noMovesHighlight = true;
   renderStrips();
+  autoEndTimer = setTimeout(() => {
+    autoEndTimer = null;
+    noMovesHighlight = false;
+    doEndTurn();
+  }, URGENT_SECONDS * 1000);
 }
 
 function scheduleAIStep() {
@@ -99,42 +156,8 @@ function scheduleAIStep() {
   }, 450);
 }
 
-function startTurnClock(seconds: number) {
-  clearAutoEnd();
-  countdownSecsLeft = seconds;
-  turnTimerTotal = seconds;
-  renderStrips();
-
-  autoEndInterval = setInterval(() => {
-    countdownSecsLeft = Math.max(0, countdownSecsLeft - 1);
-    renderStrips();
-  }, 1000);
-
-  autoEndTimer = setTimeout(() => {
-    clearAutoEnd();
-    doEndTurn();
-  }, seconds * 1000);
-}
-
-function startAutoEnd() {
-  clearAutoEnd();
-  countdownSecsLeft = URGENT_SECONDS;
-  turnTimerTotal = TURN_SECONDS;
-  renderStrips();
-
-  autoEndInterval = setInterval(() => {
-    countdownSecsLeft = Math.max(0, countdownSecsLeft - 1);
-    renderStrips();
-  }, 1000);
-
-  autoEndTimer = setTimeout(() => {
-    clearAutoEnd();
-    doEndTurn();
-  }, URGENT_SECONDS * 1000);
-}
-
 function doEndTurn() {
-  clearAutoEnd();
+  clearAutoEndTimer();
   lastAction = { kind: "end-turn", to: { q: 0, r: 0 } };
   onChange(endTurn(gameState), createInputState());
 }
@@ -194,19 +217,23 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
 
   if (gameChanged) {
     if (gameState.winner !== null) {
-      clearAutoEnd();
+      stopChessClock();
+      clearAutoEndTimer();
       return;
     }
     if (aiEnabled[gameState.currentPlayer]) {
-      clearAutoEnd();
+      stopChessClock();
+      clearAutoEndTimer();
       scheduleAIStep();
       return;
     }
-    const turnChanged = prevState?.currentPlayer !== gameState.currentPlayer;
-    if (gameState.energy[gameState.currentPlayer] === 0) {
-      startAutoEnd();
-    } else if (turnChanged || autoEndTimer === null) {
-      startTurnClock(TURN_SECONDS);
+    clearAutoEndTimer();
+    if (!clockRunning) {
+      startChessClock();
+    }
+    const p = gameState.currentPlayer;
+    if (gameState.energy[p] === 0 || !hasAnyLegalMove(gameState)) {
+      startNoMovesAutoEnd();
     }
   }
 }
@@ -242,9 +269,8 @@ function renderStrips() {
   renderManaStrip(strip1, 1, gameState, cost);
   renderManaStrip(strip0, 0, gameState, cost);
   const active = gameState.currentPlayer;
-  const secs = autoEndTimer !== null ? countdownSecsLeft : null;
-  updateClock(clockBtn0, 0, active, secs, turnTimerTotal);
-  updateClock(clockBtn1, 1, active, secs, turnTimerTotal);
+  updateClock(clockBtn0, 0, active, playerTimeMs[0]);
+  updateClock(clockBtn1, 1, active, playerTimeMs[1]);
 }
 
 function renderManaStrip(
@@ -378,38 +404,46 @@ function makeClockBtn(player: 0 | 1): {
   return { btn, arc, label };
 }
 
+function formatTime(ms: number): string {
+  const totalSecs = Math.ceil(ms / 1000);
+  const m = Math.floor(totalSecs / 60);
+  const s = totalSecs % 60;
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
 function updateClock(
   ctx: { btn: HTMLButtonElement; arc: SVGCircleElement; label: SVGTextElement },
   player: 0 | 1,
   activePlayer: 0 | 1,
-  secsLeft: number | null,
-  total: number
+  timeMs: number
 ) {
   const isActive = player === activePlayer && gameState.winner === null;
   ctx.btn.disabled = !isActive;
 
-  if (!isActive || secsLeft === null) {
-    ctx.arc.setAttribute("stroke-dashoffset", "0");
-    ctx.arc.setAttribute("stroke", "#2e1a08");
-    ctx.label.textContent = "⏭";
-    ctx.label.setAttribute("fill", "#3a2010");
-    ctx.label.setAttribute("font-size", "11");
-    ctx.btn.classList.remove("clock-urgent");
-    return;
-  }
-
-  const fraction = secsLeft / total;
+  const fraction = timeMs / TOTAL_TIME_MS;
   const offset = CLOCK_CIRC * (1 - fraction);
   ctx.arc.setAttribute("stroke-dashoffset", String(offset));
 
-  const isUrgent = total <= URGENT_SECONDS || endTurnArmed;
-  ctx.btn.classList.toggle("clock-urgent", isUrgent);
+  const secsLeft = timeMs / 1000;
+  const isUrgent = (isActive && secsLeft <= 30) || endTurnArmed;
+  const highlight = isActive && noMovesHighlight;
 
-  const color = isUrgent ? "#ff4422" : secsLeft <= 10 ? "#ff9c3a" : "#f5c842";
+  ctx.btn.classList.toggle("clock-urgent", isUrgent);
+  ctx.btn.classList.toggle("clock-highlight", highlight);
+
+  if (!isActive) {
+    ctx.arc.setAttribute("stroke", "#2e1a08");
+    ctx.label.textContent = formatTime(timeMs);
+    ctx.label.setAttribute("fill", "#3a2010");
+    ctx.label.setAttribute("font-size", "9");
+    return;
+  }
+
+  const color = isUrgent ? "#ff4422" : secsLeft <= 60 ? "#ff9c3a" : "#f5c842";
   ctx.arc.setAttribute("stroke", color);
   ctx.label.setAttribute("fill", color);
-  ctx.label.textContent = "⏭";
-  ctx.label.setAttribute("font-size", "11");
+  ctx.label.textContent = formatTime(timeMs);
+  ctx.label.setAttribute("font-size", "9");
 }
 
 function makeManaStrip(player: 0 | 1): {
@@ -585,7 +619,7 @@ restartBtn.addEventListener("click", () => {
     clearTimeout(aiThinkTimer);
     aiThinkTimer = null;
   }
-  clearAutoEnd();
+  resetChessClocks();
   resetBoardCache();
   clearLog();
   svg.innerHTML = "";
