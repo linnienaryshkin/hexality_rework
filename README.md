@@ -2,16 +2,7 @@
 
 A turn-based hex strategy game. Rescue your captured king or destroy all enemy pieces.
 
-## Pieces
-
-| | Piece | Move | Attack | Cost |
-| --- | --- | --- | --- | --- |
-| ⚔️ | Pawn | 1 hex | Adjacent | 1 / 1 |
-| 🐴 | Scout | 3 hexes | — | 1 |
-| 🏹 | Warden | 1 hex | Range 2 | 2 / 2 |
-| 👑 | King | 1 hex | — | 3 |
-
-Using the same piece multiple times in a turn costs ×2, ×3… Turn ends automatically 3s after mana runs out.
+Currently, in development. See [Game Design Document](docs/README.md) for vision and gameplay mechanics.
 
 ## Dev
 

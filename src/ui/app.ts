@@ -1,21 +1,15 @@
 import { createInitialState, endTurn, applyAction, actionCost } from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
-import { ENERGY_COSTS } from "../engine/pieces";
+import { PIECE_DEFS } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
-import { playMove, playAttack, playEndTurn, playWin } from "./sound";
+import { playMove, playAttack, playEndTurn, playWin, playSupport, playTerrain } from "./sound";
 
-const PIECE_ICON: Record<string, string> = {
-  pawn: "⚔️",
-  scout: "🐴",
-  warden: "🏹",
-  king: "👑",
-};
 const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
 const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
-const MAX_MANA = 10;
+const MAX_MANA = 6;
 const LOG_STRIP_LINES = 5;
 const TURN_SECONDS = 60;
 const URGENT_SECONDS = 3;
@@ -28,38 +22,34 @@ function describeAction(before: GameState, after: GameState, action: Action): st
   if (action.kind === "end-turn") return `${who} ended their turn`;
 
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
-  const pieceIcon = fromPiece ? PIECE_ICON[fromPiece.type] : "?";
-  const toKey = `${action.to.q},${action.to.r}`;
+  const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
   if (action.kind === "move") {
-    if (after.winner === p) return `${who} ${pieceIcon} rescued the King! 🎉`;
+    if (after.winner === p) return `${who} ${pieceIcon} reached the center — Crown victory! 👑`;
     return `${who} ${pieceIcon} moved`;
   }
 
-  const killedPiece = before.board.get(toKey);
-  const killedIcon = killedPiece ? PIECE_ICON[killedPiece.type] : "?";
-  if (after.winner === p) return `${who} ${pieceIcon} destroyed last enemy — annihilation! 💀`;
-  return `${who} ${pieceIcon} attacked ${killedIcon}`;
+  // Ability
+  if (after.winner === p) return `${who} ${pieceIcon} killed the enemy king — Regicide! ⚔️`;
+
+  const abilityName = action.abilityId ?? "ability";
+  return `${who} ${pieceIcon} used ${abilityName}`;
 }
 
-// Compact single-line for sidebar strip: just icon + verb
 function describeCompact(before: GameState, after: GameState, action: Action): string {
   const p = before.currentPlayer;
   if (action.kind === "end-turn") return "— end turn";
 
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
-  const pieceIcon = fromPiece ? PIECE_ICON[fromPiece.type] : "?";
-  const toKey = `${action.to.q},${action.to.r}`;
+  const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
   if (action.kind === "move") {
-    if (after.winner === p) return `${pieceIcon} rescue! 🎉`;
+    if (after.winner === p) return `${pieceIcon} crown! 👑`;
     return `${pieceIcon} moved`;
   }
 
-  const killedPiece = before.board.get(toKey);
-  const killedIcon = killedPiece ? PIECE_ICON[killedPiece.type] : "?";
-  if (after.winner === p) return `${pieceIcon} annihilation! 💀`;
-  return `${pieceIcon} ⚔ ${killedIcon}`;
+  if (after.winner === p) return `${pieceIcon} regicide! ⚔️`;
+  return `${pieceIcon} ${action.abilityId ?? ""}`;
 }
 
 // Per-player AI flags and difficulty
@@ -75,7 +65,7 @@ let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
 let autoEndInterval: ReturnType<typeof setInterval> | null = null;
 let countdownSecsLeft = 0;
-let turnTimerTotal = TURN_SECONDS; // how many seconds the current countdown started from
+let turnTimerTotal = TURN_SECONDS;
 
 let endTurnArmed = false;
 
@@ -129,7 +119,7 @@ function startTurnClock(seconds: number) {
 function startAutoEnd() {
   clearAutoEnd();
   countdownSecsLeft = URGENT_SECONDS;
-  turnTimerTotal = TURN_SECONDS; // keep 60 as the max so the arc position is consistent
+  turnTimerTotal = TURN_SECONDS;
   renderStrips();
 
   autoEndInterval = setInterval(() => {
@@ -181,8 +171,19 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
     } else if (lastAction.kind === "move") {
       playMove();
       disarmOnAction();
-    } else if (lastAction.kind === "attack") {
-      playAttack();
+    } else if (lastAction.kind === "ability") {
+      // Determine sound based on the ability's overlay
+      const fromPiece = prevState.board.get(`${lastAction.from!.q},${lastAction.from!.r}`);
+      if (fromPiece) {
+        const abilityDef = PIECE_DEFS[fromPiece.type].abilities.find(
+          (a) => a.id === lastAction!.abilityId
+        );
+        if (abilityDef) {
+          if (abilityDef.overlay === "attack") playAttack();
+          else if (abilityDef.overlay === "support") playSupport();
+          else if (abilityDef.overlay === "terrain") playTerrain();
+        }
+      }
       disarmOnAction();
     } else if (lastAction.kind === "end-turn") {
       playEndTurn();
@@ -203,10 +204,8 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
     }
     const turnChanged = prevState?.currentPlayer !== gameState.currentPlayer;
     if (gameState.energy[gameState.currentPlayer] === 0) {
-      // Mana exhausted — switch to urgent 3s countdown (replaces any running 60s clock)
       startAutoEnd();
     } else if (turnChanged || autoEndTimer === null) {
-      // New turn or first render — start the 60s clock
       startTurnClock(TURN_SECONDS);
     }
   }
@@ -219,23 +218,19 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
   const piece = gameState.board.get(`${h.q},${h.r}`);
   if (!piece || piece.owner !== p) return null;
   const used = gameState.usedThisTurn.get(piece.id) ?? 0;
-  const moveCost = actionCost(ENERGY_COSTS[piece.type].move, used);
-  const attackCost =
-    ENERGY_COSTS[piece.type].attack > 0
-      ? actionCost(ENERGY_COSTS[piece.type].attack, used)
-      : Infinity;
-  return Math.min(moveCost, attackCost);
+  const def = PIECE_DEFS[piece.type];
+  const moveCost = actionCost(def.moveCost, used);
+  const abilityCosts = def.abilities.map((a) => actionCost(a.cost, used));
+  return Math.min(moveCost, ...abilityCosts);
 }
 
 function pendingCost(): number | null {
-  // Selected piece: use min cost from legal moves, or fall back to cheapest possible
   if (inputState.selected) {
     if (inputState.legalMoves.length > 0) {
       return Math.min(...inputState.legalMoves.map((m) => m.cost));
     }
     return cheapestCostForHex(inputState.selected);
   }
-  // Hovering a friendly piece
   if (inputState.hoveredHex) {
     return cheapestCostForHex(inputState.hoveredHex);
   }
@@ -276,7 +271,6 @@ function renderManaStrip(
       pip.className = cost !== null && i < cost ? "pip empty pip-short" : "pip empty";
       pip.style.background = color;
     } else if (cost !== null && i < cost) {
-      // beyond maxEnergy but within cost — show as missing
       pip.className = "pip empty pip-short";
       pip.style.background = color;
     } else {
@@ -301,7 +295,6 @@ function renderManaStrip(
 
 // --- DOM ---
 
-// Board layer — sits behind everything
 const boardCol = document.createElement("div");
 boardCol.className = "board-col";
 document.body.appendChild(boardCol);
@@ -310,12 +303,11 @@ const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 svg.setAttribute("touch-action", "none");
 boardCol.appendChild(svg);
 
-// UI overlay — sits above the board
 const uiOverlay = document.createElement("div");
 uiOverlay.className = "ui-overlay";
 document.body.appendChild(uiOverlay);
 
-const CLOCK_R = 16; // SVG clock circle radius
+const CLOCK_R = 16;
 const CLOCK_CIRC = 2 * Math.PI * CLOCK_R;
 
 function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVGTextElement } {
@@ -329,7 +321,6 @@ function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVG
   svgEl.setAttribute("height", String(size));
   svgEl.setAttribute("viewBox", `0 0 ${size} ${size}`);
 
-  // Background track
   const track = document.createElementNS(ns, "circle");
   track.setAttribute("cx", String(cx));
   track.setAttribute("cy", String(cy));
@@ -339,7 +330,6 @@ function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVG
   track.setAttribute("stroke-width", "3");
   svgEl.appendChild(track);
 
-  // Progress arc
   const arc = document.createElementNS(ns, "circle") as SVGCircleElement;
   arc.setAttribute("cx", String(cx));
   arc.setAttribute("cy", String(cy));
@@ -354,7 +344,6 @@ function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVG
   arc.classList.add("clock-arc");
   svgEl.appendChild(arc);
 
-  // Center label
   const label = document.createElementNS(ns, "text") as SVGTextElement;
   label.setAttribute("x", String(cx));
   label.setAttribute("y", String(cy + 5));
@@ -400,7 +389,6 @@ function updateClock(
   ctx.btn.disabled = !isActive;
 
   if (!isActive || secsLeft === null) {
-    // Inactive player: show skip icon, full arc
     ctx.arc.setAttribute("stroke-dashoffset", "0");
     ctx.arc.setAttribute("stroke", "#2e1a08");
     ctx.label.textContent = "⏭";
@@ -485,12 +473,11 @@ for (const strip of [strip0, strip1]) {
   (strip.querySelector(".player-label") as HTMLElement).style.cursor = "pointer";
 }
 
-// Left panel — log strip, vertically centered
+// Left panel — log strip
 const sidebar = document.createElement("div");
 sidebar.className = "sidebar";
 uiOverlay.appendChild(sidebar);
 
-// Log strip — fills remaining height
 const logStrip = document.createElement("div");
 logStrip.className = "log-strip";
 logStrip.title = "Click to open full log";
@@ -555,7 +542,6 @@ makeOverlayHeader("⚙ Menu", settingsPanel);
 settingsOverlay.addEventListener("click", (e) => {
   if (e.target === settingsOverlay) resetMenuArmed();
 });
-// Also reset when the ✕ close button is used (added by makeOverlayHeader)
 settingsPanel.addEventListener("click", (e) => {
   if ((e.target as HTMLElement).classList.contains("overlay-close")) resetMenuArmed();
 });
@@ -717,14 +703,12 @@ settingsPanel.appendChild(turnLog);
 function appendLog(text: string, compact: string, player?: number, isEvent?: boolean) {
   const modifier = isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "";
 
-  // Full log in overlay
   const line = document.createElement("div");
   line.className = "log-line" + modifier;
   line.innerHTML = text;
   turnLog.appendChild(line);
   turnLog.scrollTop = turnLog.scrollHeight;
 
-  // Compact strip entry
   const entry = document.createElement("div");
   entry.className = "log-strip-entry" + modifier;
   entry.textContent = compact;

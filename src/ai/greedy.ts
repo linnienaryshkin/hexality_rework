@@ -2,21 +2,22 @@ import { hex, distance } from "../engine/hex";
 import type { Hex } from "../engine/hex";
 import type { PlayerId } from "../engine/pieces";
 import type { GameState } from "../engine/state";
-import { getLegalMoves, applyAction, endTurn } from "../engine/game";
+import { getLegalMoves, applyAction, endTurn, CENTER_HEX } from "../engine/game";
 import type { Action, LegalMove } from "../engine/game";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
-const DEPTH: Record<Difficulty, number> = { easy: 1, medium: 3, hard: 5 };
+const DEPTH: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 3 };
 
 const WIN_SCORE = 100_000;
-const ATTACK_SCORE = 500;
-const RESCUE_STEP = 80;
-const KING_ADVANCE = 40;
+const CROWN_PROXIMITY = 120;
+const REGICIDE_THREAT = 200;
+const PIECE_VALUE = 300;
+const KING_SAFETY = 150;
 
 function findKingHex(state: GameState, owner: PlayerId): Hex | null {
   for (const [k, piece] of state.board) {
-    if (piece.type === "king" && piece.owner === owner) {
+    if (piece.role === "king" && piece.owner === owner) {
       const [q, r] = k.split(",").map(Number);
       return { q, r };
     }
@@ -29,57 +30,69 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
   if (state.winner !== null) return -WIN_SCORE;
 
   let score = 0;
-  const humanPlayer = (1 - aiPlayer) as PlayerId;
-  const aiKingHex = findKingHex(state, aiPlayer);
+  const opponent = (1 - aiPlayer) as PlayerId;
+  const myKingHex = findKingHex(state, aiPlayer);
+  const enemyKingHex = findKingHex(state, opponent);
+
+  // Crown proximity: reward own king being close to center
+  if (myKingHex) {
+    const distToCenter = distance(myKingHex, CENTER_HEX);
+    score += CROWN_PROXIMITY * (4 - distToCenter);
+  }
+
+  // Penalize enemy king being close to center
+  if (enemyKingHex) {
+    const enemyDistToCenter = distance(enemyKingHex, CENTER_HEX);
+    score -= CROWN_PROXIMITY * (4 - enemyDistToCenter);
+  }
+
+  let myPieces = 0;
+  let enemyPieces = 0;
 
   for (const [k, piece] of state.board) {
     const [q, r] = k.split(",").map(Number);
     const h = { q, r };
 
-    if (piece.owner === aiPlayer && piece.type !== "king" && aiKingHex) {
-      score += RESCUE_STEP * (8 - distance(h, aiKingHex));
-    }
-
-    if (piece.owner === aiPlayer && piece.type === "king") {
-      let minDist = 99;
-      for (const [k2, p2] of state.board) {
-        if (p2.owner === aiPlayer && p2.type !== "king") {
-          const [q2, r2] = k2.split(",").map(Number);
-          minDist = Math.min(minDist, distance(h, { q: q2, r: r2 }));
-        }
+    if (piece.owner === aiPlayer && piece.role !== "king") {
+      myPieces++;
+      // Bonus for being near enemy king (regicide threat)
+      if (enemyKingHex) {
+        const dist = distance(h, enemyKingHex);
+        if (dist <= 2) score += REGICIDE_THREAT * (3 - dist);
       }
-      score += KING_ADVANCE * (8 - minDist);
     }
 
-    if (piece.owner === humanPlayer && piece.type !== "king") {
-      score -= ATTACK_SCORE;
+    if (piece.owner === opponent && piece.role !== "king") {
+      enemyPieces++;
+      // Penalize enemy near own king (king safety)
+      if (myKingHex) {
+        const dist = distance(h, myKingHex);
+        if (dist <= 2) score -= KING_SAFETY * (3 - dist);
+      }
     }
   }
+
+  // Material advantage
+  score += PIECE_VALUE * (myPieces - enemyPieces);
 
   return score;
 }
 
-/** Legal moves ordered so alpha-beta prunes more: attacks and rescue moves first. */
 function orderedMoves(state: GameState): LegalMove[] {
   const moves: LegalMove[] = [];
   for (const [k] of state.board) {
     const [q, r] = k.split(",").map(Number);
     moves.push(...getLegalMoves(state, { q, r }));
   }
-  // attacks before moves — more likely to cause cutoffs
-  moves.sort((a, b) => (a.kind === "attack" ? -1 : 1) - (b.kind === "attack" ? -1 : 1));
+  // Sort: attacks first (regicide threats), then moves toward center, then rest
+  moves.sort((a, b) => {
+    const aScore = a.overlay === "attack" ? 0 : a.kind === "move" ? 1 : 2;
+    const bScore = b.overlay === "attack" ? 0 : b.kind === "move" ? 1 : 2;
+    return aScore - bScore;
+  });
   return moves;
 }
 
-/**
- * Minimax with alpha-beta pruning.
- *
- * `maximizing` is true when it's the aiPlayer's turn.
- * Returns the heuristic score of the subtree.
- *
- * Each call represents one action within a turn, not a full turn.
- * After every action we also consider ending the turn (opponent plays next).
- */
 function minimax(
   state: GameState,
   aiPlayer: PlayerId,
@@ -93,14 +106,18 @@ function minimax(
   const moves = orderedMoves(state);
 
   if (maximizing) {
-    // Also consider ending the turn right now (gives opponent their turn)
     const afterEndTurn = endTurn(state);
     let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, false);
     alpha = Math.max(alpha, best);
 
     for (const move of moves) {
-      if (alpha >= beta) break; // beta cutoff
-      const next = applyAction(state, { kind: move.kind, from: move.from, to: move.to });
+      if (alpha >= beta) break;
+      const next = applyAction(state, {
+        kind: move.kind,
+        from: move.from,
+        to: move.to,
+        abilityId: move.abilityId,
+      });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, true);
       best = Math.max(best, score);
       alpha = Math.max(alpha, best);
@@ -112,8 +129,13 @@ function minimax(
     beta = Math.min(beta, best);
 
     for (const move of moves) {
-      if (alpha >= beta) break; // alpha cutoff
-      const next = applyAction(state, { kind: move.kind, from: move.from, to: move.to });
+      if (alpha >= beta) break;
+      const next = applyAction(state, {
+        kind: move.kind,
+        from: move.from,
+        to: move.to,
+        abilityId: move.abilityId,
+      });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, false);
       best = Math.min(best, score);
       beta = Math.min(beta, best);
@@ -122,21 +144,21 @@ function minimax(
   }
 }
 
-/**
- * Return the single best action for the current player given the difficulty,
- * or end-turn if no move improves on passing.
- */
 export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Difficulty): Action {
   const depth = DEPTH[difficulty];
   const moves = orderedMoves(state);
 
-  // Baseline: what happens if we just end the turn now
   const endTurnScore = minimax(endTurn(state), aiPlayer, depth - 1, -Infinity, Infinity, false);
   let bestScore = endTurnScore;
   let bestMove: LegalMove | null = null;
 
   for (const move of moves) {
-    const next = applyAction(state, { kind: move.kind, from: move.from, to: move.to });
+    const next = applyAction(state, {
+      kind: move.kind,
+      from: move.from,
+      to: move.to,
+      abilityId: move.abilityId,
+    });
     const score = minimax(next, aiPlayer, depth - 1, -Infinity, Infinity, true);
     if (score > bestScore) {
       bestScore = score;
@@ -145,5 +167,10 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
   }
 
   if (!bestMove) return { kind: "end-turn", to: hex(0, 0) };
-  return { kind: bestMove.kind, from: bestMove.from, to: bestMove.to };
+  return {
+    kind: bestMove.kind,
+    from: bestMove.from,
+    to: bestMove.to,
+    abilityId: bestMove.abilityId,
+  };
 }

@@ -1,7 +1,8 @@
 import { Hex, toPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { boardHexes, LegalMove } from "../engine/game";
-import { PieceType, PlayerId } from "../engine/pieces";
+import { boardHexes, LegalMove, CENTER_HEX } from "../engine/game";
+import { PieceType, PlayerId, PIECE_DEFS } from "../engine/pieces";
+import { isGuarded, isLocked } from "../engine/state";
 
 const HEX_SIZE = 36;
 
@@ -12,33 +13,29 @@ const COLORS = {
     selected: "#5c3a0a",
     legalMove: "#1a3a1a",
     legalAttack: "#4a1010",
+    legalSupport: "#0a2a4a",
+    legalTerrain: "#3a3010",
     stone: "#1a1a1a",
     swamp: "#1a2e1a",
+    center: "#2e2000",
   },
   stroke: {
     default: "#6b4c2a",
     selected: "#f5c842",
     legalMove: "#4caf50",
     legalAttack: "#e53935",
+    legalSupport: "#42a5f5",
+    legalTerrain: "#c8a030",
     stone: "#444444",
     swamp: "#2d5a2d",
+    center: "#f5c842",
   },
   pieceStroke: {
     0: "#9c6fff",
     1: "#ff9c3a",
   } as Record<PlayerId, string>,
-  energy: "#f5c842",
-  dim: "#8a7a6a",
 };
 
-const PIECE_EMOJI: Record<PieceType, string> = {
-  pawn: "⚔️",
-  scout: "🐴",
-  warden: "🏹",
-  king: "👑",
-};
-
-// Owner indicator dot colors
 const OWNER_DOT: Record<PlayerId, string> = {
   0: "#9c6fff",
   1: "#ff9c3a",
@@ -104,6 +101,7 @@ export function renderBoard(
         t.setAttribute("font-size", String(HEX_SIZE * 0.7));
         t.setAttribute("pointer-events", "none");
         t.textContent = "🪨";
+        t.setAttribute("data-stone", "1");
         g.appendChild(t);
       }
 
@@ -119,15 +117,65 @@ export function renderBoard(
         g.appendChild(t);
       }
 
+      // Center hex crown marker
+      if (equals(h, CENTER_HEX)) {
+        const t = createSVGEl("text");
+        t.setAttribute("x", String(x + ox));
+        t.setAttribute("y", String(y + oy + HEX_SIZE * 0.25));
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("font-size", String(HEX_SIZE * 0.5));
+        t.setAttribute("pointer-events", "none");
+        t.setAttribute("opacity", "0.4");
+        t.textContent = "♚";
+        g.appendChild(t);
+      }
+
       hexLayer.appendChild(g);
     }
   }
 
+  // Update stone decorations (stones can be created/destroyed)
+  for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
+    const hKey = g.getAttribute("data-hex")!;
+    const stoneEl = g.querySelector("[data-stone]") as SVGTextElement | null;
+    const hasStone = state.stones.has(hKey);
+    const stoneHp = state.stones.get(hKey);
+
+    if (hasStone && !stoneEl) {
+      const [q, r] = hKey.split(",").map(Number);
+      const { x, y } = toPixel({ q, r }, HEX_SIZE);
+      const t = createSVGEl("text");
+      t.setAttribute("x", String(x + ox));
+      t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
+      t.setAttribute("text-anchor", "middle");
+      t.setAttribute("font-size", String(HEX_SIZE * 0.7));
+      t.setAttribute("pointer-events", "none");
+      t.textContent = "🪨";
+      t.setAttribute("data-stone", "1");
+      g.appendChild(t);
+    } else if (!hasStone && stoneEl) {
+      stoneEl.remove();
+    }
+
+    // Damaged stone indicator
+    if (stoneEl && stoneHp === 1) {
+      stoneEl.setAttribute("opacity", "0.5");
+    } else if (stoneEl) {
+      stoneEl.removeAttribute("opacity");
+    }
+  }
+
   const legalMoveKeys = new Set(
-    opts.legalMoves.filter((m) => m.kind === "move").map((m) => key(m.to))
+    opts.legalMoves.filter((m) => m.overlay === "move").map((m) => key(m.to))
   );
   const legalAttackKeys = new Set(
-    opts.legalMoves.filter((m) => m.kind === "attack").map((m) => key(m.to))
+    opts.legalMoves.filter((m) => m.overlay === "attack").map((m) => key(m.to))
+  );
+  const legalSupportKeys = new Set(
+    opts.legalMoves.filter((m) => m.overlay === "support").map((m) => key(m.to))
+  );
+  const legalTerrainKeys = new Set(
+    opts.legalMoves.filter((m) => m.overlay === "terrain").map((m) => key(m.to))
   );
 
   // Update hex highlights
@@ -137,20 +185,30 @@ export function renderBoard(
     const h = { q, r };
     const poly = g.children[0] as SVGPolygonElement;
     const isStone = state.stones.has(hKey);
-
     const isSwamp = state.swamps.has(hKey);
+    const isCenter = equals(h, CENTER_HEX);
     const isSelected = !isStone && opts.selected !== null && equals(h, opts.selected);
     const isLegalMove = !isStone && legalMoveKeys.has(hKey);
-    const isLegalAttack = !isStone && legalAttackKeys.has(hKey);
+    const isLegalAttack = legalAttackKeys.has(hKey);
+    const isLegalSupport = legalSupportKeys.has(hKey);
+    const isLegalTerrain = legalTerrainKeys.has(hKey);
     const isHovered = !isStone && opts.hoveredHex !== null && equals(h, opts.hoveredHex);
 
-    let fill = isStone ? COLORS.hex.stone : isSwamp ? COLORS.hex.swamp : COLORS.hex.default;
+    let fill = isStone
+      ? COLORS.hex.stone
+      : isSwamp
+        ? COLORS.hex.swamp
+        : isCenter
+          ? COLORS.hex.center
+          : COLORS.hex.default;
     let stroke = isStone
       ? COLORS.stroke.stone
       : isSwamp
         ? COLORS.stroke.swamp
-        : COLORS.stroke.default;
-    let strokeWidth = "1";
+        : isCenter
+          ? COLORS.stroke.center
+          : COLORS.stroke.default;
+    let strokeWidth = isCenter ? "2" : "1";
 
     if (isLegalMove) {
       fill = COLORS.hex.legalMove;
@@ -160,6 +218,16 @@ export function renderBoard(
     if (isLegalAttack) {
       fill = COLORS.hex.legalAttack;
       stroke = COLORS.stroke.legalAttack;
+      strokeWidth = "2";
+    }
+    if (isLegalSupport) {
+      fill = COLORS.hex.legalSupport;
+      stroke = COLORS.stroke.legalSupport;
+      strokeWidth = "2";
+    }
+    if (isLegalTerrain) {
+      fill = COLORS.hex.legalTerrain;
+      stroke = COLORS.stroke.legalTerrain;
       strokeWidth = "2";
     }
     if (isSelected) {
@@ -200,8 +268,10 @@ export function renderBoard(
         g.setAttribute("data-hex", hKey);
       }
       updateUsedBadge(g, timesUsed);
+      updateStatusBadge(g, state, piece);
     } else {
       const g = buildPieceEl(piece.type, piece.owner, piece.id, hKey, cx, cy, timesUsed);
+      updateStatusBadge(g, state, piece);
       pieceLayer!.appendChild(g);
       pieceEls.set(piece.id, g);
     }
@@ -216,7 +286,7 @@ export function renderBoard(
     }
   }
 
-  // Ghost preview: show selected piece at hovered legal-move destination
+  // Ghost preview
   ghostLayer!.innerHTML = "";
   if (opts.selected && opts.hoveredHex) {
     const hovKey = key(opts.hoveredHex);
@@ -239,7 +309,35 @@ export function renderBoard(
   }
 }
 
-// --- Exhaustion badge: one 😩 per extra use this turn ---
+// --- Status badges ---
+
+function updateStatusBadge(g: SVGGElement, state: GameState, piece: { id: string }) {
+  let badge = g.querySelector("[data-status]") as SVGTextElement | null;
+  const guarded = isGuarded(state, piece.id);
+  const locked = isLocked(state, piece.id);
+
+  if (!guarded && !locked) {
+    badge?.remove();
+    return;
+  }
+
+  if (!badge) {
+    badge = createSVGEl("text") as SVGTextElement;
+    badge.setAttribute("data-status", "1");
+    badge.setAttribute("x", String(-HEX_SIZE * 0.4));
+    badge.setAttribute("y", String(-HEX_SIZE * 0.28));
+    badge.setAttribute("text-anchor", "middle");
+    badge.setAttribute("font-size", "10");
+    g.appendChild(badge);
+  }
+
+  let text = "";
+  if (guarded) text += "🛡";
+  if (locked) text += "🔒";
+  badge.textContent = text;
+}
+
+// --- Exhaustion badge ---
 
 function updateUsedBadge(g: SVGGElement, timesUsed: number) {
   let badge = g.querySelector("[data-badge]") as SVGTextElement | null;
@@ -271,7 +369,9 @@ function animateMove(g: SVGGElement, toCx: number, toCy: number) {
 }
 
 function flashAttack(g: SVGGElement) {
-  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
+  const emoji = g.querySelector(
+    "text:not([data-badge]):not([data-status])"
+  ) as SVGTextElement | null;
   if (!emoji) return;
   const orig = emoji.getAttribute("fill") ?? "";
   emoji.setAttribute("fill", "#ff4444");
@@ -279,14 +379,14 @@ function flashAttack(g: SVGGElement) {
 }
 
 function flashDeath(g: SVGGElement, onDone: () => void) {
-  // Phase 1: flash red + scale up
-  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
+  const emoji = g.querySelector(
+    "text:not([data-badge]):not([data-status])"
+  ) as SVGTextElement | null;
   if (emoji) emoji.setAttribute("fill", "#ff2222");
   g.style.transition = "transform 120ms ease-out";
   const cur = getCurrentTranslate(g);
   g.setAttribute("transform", `translate(${cur.x},${cur.y}) scale(1.4)`);
 
-  // Phase 2: fade + shrink
   setTimeout(() => {
     g.style.transition = "opacity 180ms ease-in, transform 180ms ease-in";
     g.style.opacity = "0";
@@ -318,7 +418,6 @@ function buildPieceEl(
   g.setAttribute("transform", `translate(${cx},${cy})`);
   g.style.cursor = "pointer";
 
-  // Main emoji — fills most of the hex
   const emoji = createSVGEl("text");
   emoji.setAttribute("x", "0");
   emoji.setAttribute("y", String(HEX_SIZE * 0.42));
@@ -326,10 +425,9 @@ function buildPieceEl(
   emoji.setAttribute("font-size", String(HEX_SIZE * 0.95));
   emoji.setAttribute("pointer-events", "none");
   (emoji.style as CSSStyleDeclaration).userSelect = "none";
-  emoji.textContent = PIECE_EMOJI[type];
+  emoji.textContent = PIECE_DEFS[type].emoji;
   g.appendChild(emoji);
 
-  // Small owner dot — bottom-right corner
   const dot = createSVGEl("circle");
   dot.setAttribute("cx", String(HEX_SIZE * 0.36));
   dot.setAttribute("cy", String(HEX_SIZE * 0.36));

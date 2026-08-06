@@ -3,12 +3,16 @@ import type { Hex } from "./hex";
 import { Piece, PlayerId } from "./pieces";
 
 export interface GameState {
-  board: Map<string, Piece>; // hex key → piece
-  stones: Set<string>; // hex keys that are impassable
-  swamps: Set<string>; // hex keys that cost +1 move step to enter
+  board: Map<string, Piece>;
+  stones: Map<string, number>;
+  swamps: Set<string>;
   energy: [number, number];
   maxEnergy: [number, number];
-  usedThisTurn: Map<string, number>; // piece id → times used this turn
+  usedThisTurn: Map<string, number>;
+  guardedUntilTurn: Map<string, number>;
+  lockedUntilTurn: Map<string, number>;
+  inspiredThisTurn: Set<string>;
+  warDrumActive: Set<string>;
   turn: number;
   currentPlayer: PlayerId;
   winner: PlayerId | null;
@@ -44,4 +48,65 @@ export function recordUse(state: GameState, pieceId: string): GameState {
 
 export function useCount(state: GameState, pieceId: string): number {
   return state.usedThisTurn.get(pieceId) ?? 0;
+}
+
+export function setStoneHp(state: GameState, h: Hex, hp: number): GameState {
+  const stones = new Map(state.stones);
+  if (hp <= 0) {
+    stones.delete(key(h));
+  } else {
+    stones.set(key(h), hp);
+  }
+  return { ...state, stones };
+}
+
+export function damageStone(state: GameState, h: Hex): GameState {
+  const k = key(h);
+  const hp = state.stones.get(k);
+  if (hp === undefined) return state;
+  return setStoneHp(state, h, hp - 1);
+}
+
+export function guardPiece(state: GameState, pieceId: string, untilTurn: number): GameState {
+  const guardedUntilTurn = new Map(state.guardedUntilTurn);
+  guardedUntilTurn.set(pieceId, untilTurn);
+  return { ...state, guardedUntilTurn };
+}
+
+export function lockPiece(state: GameState, pieceId: string, untilTurn: number): GameState {
+  const lockedUntilTurn = new Map(state.lockedUntilTurn);
+  lockedUntilTurn.set(pieceId, untilTurn);
+  return { ...state, lockedUntilTurn };
+}
+
+export function inspirePiece(state: GameState, pieceId: string): GameState {
+  const inspiredThisTurn = new Set(state.inspiredThisTurn);
+  inspiredThisTurn.add(pieceId);
+  return { ...state, inspiredThisTurn };
+}
+
+export function isGuarded(state: GameState, pieceId: string): boolean {
+  const until = state.guardedUntilTurn.get(pieceId);
+  return until !== undefined && state.turn <= until;
+}
+
+export function isLocked(state: GameState, pieceId: string): boolean {
+  const until = state.lockedUntilTurn.get(pieceId);
+  return until !== undefined && state.turn <= until;
+}
+
+export function isInspired(state: GameState, pieceId: string): boolean {
+  return state.inspiredThisTurn.has(pieceId);
+}
+
+export function consumeInspiration(state: GameState, pieceId: string): GameState {
+  const inspiredThisTurn = new Set(state.inspiredThisTurn);
+  inspiredThisTurn.delete(pieceId);
+  return { ...state, inspiredThisTurn };
+}
+
+export function setWarDrum(state: GameState, pieceIds: string[]): GameState {
+  const warDrumActive = new Set(state.warDrumActive);
+  for (const id of pieceIds) warDrumActive.add(id);
+  return { ...state, warDrumActive };
 }

@@ -2,7 +2,6 @@ let ctx: AudioContext | null = null;
 
 function getCtx(): AudioContext {
   if (!ctx) ctx = new AudioContext();
-  // Resume if browser suspended it before a user gesture
   if (ctx.state === "suspended") ctx.resume();
   return ctx;
 }
@@ -30,7 +29,6 @@ export function playMove() {
 
 export function playAttack() {
   const ac = getCtx();
-  // Low thud
   const g1 = gain(ac, 0.5);
   const osc = ac.createOscillator();
   osc.type = "sawtooth";
@@ -42,7 +40,6 @@ export function playAttack() {
   osc.start();
   osc.stop(ac.currentTime + 0.16);
 
-  // Short noise burst
   const bufLen = ac.sampleRate * 0.06;
   const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
   const data = buf.getChannelData(0);
@@ -70,9 +67,36 @@ export function playSelect() {
   osc.stop(ac.currentTime + 0.07);
 }
 
+export function playSupport() {
+  const ac = getCtx();
+  const g = gain(ac, 0.15);
+  const osc = ac.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(440, ac.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(660, ac.currentTime + 0.1);
+  g.gain.setValueAtTime(0.15, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.12);
+  osc.connect(g);
+  osc.start();
+  osc.stop(ac.currentTime + 0.13);
+}
+
+export function playTerrain() {
+  const ac = getCtx();
+  const g = gain(ac, 0.3);
+  const osc = ac.createOscillator();
+  osc.type = "square";
+  osc.frequency.setValueAtTime(120, ac.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(50, ac.currentTime + 0.2);
+  g.gain.setValueAtTime(0.3, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.2);
+  osc.connect(g);
+  osc.start();
+  osc.stop(ac.currentTime + 0.21);
+}
+
 export function playEndTurn() {
   const ac = getCtx();
-  // Two descending tones
   [
     [440, 0],
     [330, 0.08],
@@ -91,7 +115,6 @@ export function playEndTurn() {
 
 export function playWin() {
   const ac = getCtx();
-  // Short triumphant arpeggio: C E G C
   const freqs = [523, 659, 784, 1047];
   freqs.forEach((freq, i) => {
     const t = ac.currentTime + i * 0.13;

@@ -1,5 +1,15 @@
-import { Hex, hex, equals, range, key, neighbors } from "./hex";
-import { Piece, PieceType, PlayerId, ENERGY_COSTS, MOVE_RANGE, ATTACK_RANGE } from "./pieces";
+import { Hex, hex, equals, key, neighbors } from "./hex";
+import {
+  Piece,
+  PieceType,
+  PlayerId,
+  PIECE_DEFS,
+  AbilityId,
+  KingType,
+  UnitType,
+  KING_TYPES,
+  UNIT_TYPES,
+} from "./pieces";
 import {
   GameState,
   pieceAt,
@@ -8,19 +18,37 @@ import {
   spendEnergy,
   recordUse,
   useCount,
+  isLocked,
+  isInspired,
+  consumeInspiration,
 } from "./state";
+import { ABILITY_TARGETS, ABILITY_HANDLERS, straightLineReachable } from "./abilities";
 
-export type ActionKind = "move" | "attack" | "end-turn";
+export type ActionKind = "move" | "ability" | "end-turn";
 
 export interface Action {
   kind: ActionKind;
   from?: Hex;
   to: Hex;
+  abilityId?: AbilityId;
+  to2?: Hex;
+}
+
+export interface LegalMove {
+  kind: "move" | "ability";
+  from: Hex;
+  to: Hex;
+  cost: number;
+  abilityId?: AbilityId;
+  overlay: "move" | "attack" | "support" | "terrain";
 }
 
 // --- Board ---
 
 const BOARD_RADIUS = 4;
+const CENTER_HEX = hex(0, 0);
+
+export { CENTER_HEX };
 
 export function boardHexes(): Hex[] {
   const results: Hex[] = [];
@@ -40,37 +68,96 @@ export function isOnBoard(h: Hex): boolean {
   );
 }
 
-// Symmetric stone pairs — mirrored so neither side is disadvantaged
+// Symmetric stone pairs
 const STONE_HEXES: Hex[] = [
   hex(-2, 0),
-  hex(2, 0), // left/right flanks
+  hex(2, 0),
   hex(-1, 2),
-  hex(1, -2), // mid-field diagonals
+  hex(1, -2),
   hex(2, -4),
-  hex(-2, 4), // deep flanks near kings (but not blocking them)
+  hex(-2, 4),
   hex(0, 2),
-  hex(0, -2), // center corridor blockers
+  hex(0, -2),
 ];
 
-// Symmetric swamp pairs — cost +1 move step to enter
-const SWAMP_HEXES: Hex[] = [
-  hex(-1, -1),
-  hex(1, 1), // center-zone flanks
-  hex(2, -2),
-  hex(-2, 2), // mid-field diagonals
-];
+// Symmetric swamp pairs
+const SWAMP_HEXES: Hex[] = [hex(-1, -1), hex(1, 1), hex(2, -2), hex(-2, 2)];
 
-function makeStones(): Set<string> {
-  return new Set(STONE_HEXES.map(key));
+function makeStones(): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const h of STONE_HEXES) m.set(key(h), 2);
+  return m;
 }
 
 function makeSwamps(): Set<string> {
   return new Set(SWAMP_HEXES.map(key));
 }
 
-function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
-  return { id: `${owner}-${type}-${index}`, type, owner };
+// --- Draft ---
+
+const DRAFT_BUDGET = 7;
+
+interface DraftResult {
+  king: KingType;
+  units: UnitType[];
 }
+
+function getValidCombinations(): UnitType[][] {
+  const results: UnitType[][] = [];
+  const pool = UNIT_TYPES;
+
+  for (let a = 0; a < pool.length; a++) {
+    for (let b = a + 1; b < pool.length; b++) {
+      for (let c = b + 1; c < pool.length; c++) {
+        for (let d = c + 1; d < pool.length; d++) {
+          const combo = [pool[a], pool[b], pool[c], pool[d]];
+          const cost = combo.reduce((sum, t) => sum + PIECE_DEFS[t].draftCost, 0);
+          if (cost === DRAFT_BUDGET) results.push(combo);
+        }
+      }
+    }
+  }
+  return results;
+}
+
+let cachedCombos: UnitType[][] | null = null;
+
+function runDraft(): [DraftResult, DraftResult] {
+  if (!cachedCombos) cachedCombos = getValidCombinations();
+  const combos = cachedCombos;
+
+  const king0 = KING_TYPES[Math.floor(Math.random() * KING_TYPES.length)];
+  const king1 = KING_TYPES[Math.floor(Math.random() * KING_TYPES.length)];
+
+  const units0 = combos[Math.floor(Math.random() * combos.length)];
+  const units1 = combos[Math.floor(Math.random() * combos.length)];
+
+  return [
+    { king: king0, units: [...units0] },
+    { king: king1, units: [...units1] },
+  ];
+}
+
+function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
+  return { id: `${owner}-${type}-${index}`, type, role: PIECE_DEFS[type].role, owner };
+}
+
+// Starting positions: king + 4 units per player in a symmetric fan
+const PLAYER_0_POSITIONS: Hex[] = [
+  hex(0, 3), // king
+  hex(-1, 3), // unit 0
+  hex(1, 2), // unit 1
+  hex(-2, 3), // unit 2
+  hex(2, 1), // unit 3
+];
+
+const PLAYER_1_POSITIONS: Hex[] = [
+  hex(0, -3), // king
+  hex(1, -3), // unit 0
+  hex(-1, -2), // unit 1
+  hex(2, -3), // unit 2
+  hex(-2, -1), // unit 3
+];
 
 export function createInitialState(): GameState {
   const stones = makeStones();
@@ -82,40 +169,34 @@ export function createInitialState(): GameState {
     energy: [1, 1],
     maxEnergy: [1, 1],
     usedThisTurn: new Map(),
+    guardedUntilTurn: new Map(),
+    lockedUntilTurn: new Map(),
+    inspiredThisTurn: new Set(),
+    warDrumActive: new Set(),
     turn: 0,
     currentPlayer: 0,
     winner: null,
   };
 
-  // Player 0 (Kingdom) — bottom half, king captured in enemy backline
-  state = placePiece(state, hex(0, -4), makePiece("king", 0, 0));
-  state = placePiece(state, hex(-2, 3), makePiece("pawn", 0, 0));
-  state = placePiece(state, hex(-1, 3), makePiece("pawn", 0, 1));
-  state = placePiece(state, hex(0, 3), makePiece("warden", 0, 0));
-  state = placePiece(state, hex(1, 2), makePiece("scout", 0, 0));
-  state = placePiece(state, hex(2, 1), makePiece("pawn", 0, 2));
+  const [draft0, draft1] = runDraft();
 
-  // Player 1 (Dominion) — top half, king captured in enemy backline
-  state = placePiece(state, hex(0, 4), makePiece("king", 1, 0));
-  state = placePiece(state, hex(2, -3), makePiece("pawn", 1, 0));
-  state = placePiece(state, hex(1, -3), makePiece("pawn", 1, 1));
-  state = placePiece(state, hex(0, -3), makePiece("warden", 1, 0));
-  state = placePiece(state, hex(-1, -2), makePiece("scout", 1, 0));
-  state = placePiece(state, hex(-2, -1), makePiece("pawn", 1, 2));
+  // Player 0
+  state = placePiece(state, PLAYER_0_POSITIONS[0], makePiece(draft0.king, 0, 0));
+  for (let i = 0; i < draft0.units.length; i++) {
+    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(draft0.units[i], 0, 0));
+  }
+
+  // Player 1
+  state = placePiece(state, PLAYER_1_POSITIONS[0], makePiece(draft1.king, 1, 0));
+  for (let i = 0; i < draft1.units.length; i++) {
+    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(draft1.units[i], 1, 0));
+  }
 
   return state;
 }
 
 // --- Legal moves ---
 
-export interface LegalMove {
-  kind: "move" | "attack";
-  from: Hex;
-  to: Hex;
-  cost: number;
-}
-
-// Base cost multiplied by (uses + 1) each time same piece is activated this turn
 export function actionCost(base: number, timesUsed: number): number {
   return base * (timesUsed + 1);
 }
@@ -127,41 +208,43 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
   const energy = state.energy[state.currentPlayer];
   const moves: LegalMove[] = [];
   const used = useCount(state, piece.id);
+  const inspired = isInspired(state, piece.id);
+  const locked = isLocked(state, piece.id);
 
-  const moveCost = actionCost(ENERGY_COSTS[piece.type].move, used);
-  const attackCost = actionCost(ENERGY_COSTS[piece.type].attack, used);
+  // Move generation (unless locked)
+  if (!locked) {
+    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
+    if (energy >= moveCost) {
+      const def = PIECE_DEFS[piece.type];
+      const moveRange = state.warDrumActive.has(piece.id) ? def.moveRange + 1 : def.moveRange;
 
-  if (energy >= moveCost) {
-    const ownKingHex = piece.type !== "king" ? findKing(state, piece.owner) : null;
-    const reachable = bfsReachable(state, from, MOVE_RANGE[piece.type], ownKingHex);
-    for (const to of reachable) {
-      const occupant = pieceAt(state, to);
-      // Can land on empty hex or on own king (rescue)
-      if (!occupant || (ownKingHex && equals(to, ownKingHex))) {
-        moves.push({ kind: "move", from, to, cost: moveCost });
+      if (def.moveMotion === "straight") {
+        const { moves: straightMoves } = straightLineReachable(state, from, moveRange, piece);
+        for (const to of straightMoves) {
+          moves.push({ kind: "move", from, to, cost: moveCost, overlay: "move" });
+        }
+      } else {
+        const reachable = bfsReachable(state, from, moveRange, piece);
+        for (const to of reachable) {
+          moves.push({ kind: "move", from, to, cost: moveCost, overlay: "move" });
+        }
       }
     }
   }
 
-  if (attackCost > 0 && energy >= attackCost) {
-    const candidates = range(from, ATTACK_RANGE[piece.type]).filter((h) => !equals(h, from));
-    for (const to of candidates) {
-      if (!isOnBoard(to)) continue;
-      const target = pieceAt(state, to);
-      if (target && target.owner !== state.currentPlayer && target.type !== "king") {
-        moves.push({ kind: "attack", from, to, cost: attackCost });
-      }
-    }
+  // Ability generation
+  const def = PIECE_DEFS[piece.type];
+  for (const ability of def.abilities) {
+    const abilityMoves = ABILITY_TARGETS[ability.id](state, from, piece);
+    moves.push(...abilityMoves);
   }
 
   return moves;
 }
 
-function bfsReachable(state: GameState, from: Hex, maxSteps: number, stopAt?: Hex | null): Hex[] {
-  // Dijkstra-style: track minimum cost to reach each hex (swamp costs 2, others 1)
+function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
   const cost = new Map<string, number>();
   cost.set(key(from), 0);
-  // [costSoFar, hex]
   const queue: [number, Hex][] = [[0, from]];
   const result: Hex[] = [];
 
@@ -172,17 +255,18 @@ function bfsReachable(state: GameState, from: Hex, maxSteps: number, stopAt?: He
     for (const n of neighbors(current)) {
       if (!isOnBoard(n)) continue;
       if (state.stones.has(key(n))) continue;
+      // Center hex blocks non-kings
+      if (equals(n, CENTER_HEX) && piece.role !== "king") continue;
       const nKey = key(n);
       const step = state.swamps.has(nKey) ? 2 : 1;
       const newCost = c + step;
       if (newCost > maxSteps) continue;
       if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
-      const occupant = pieceAt(state, n);
-      const isKingDest = stopAt && equals(n, stopAt);
-      if (occupant && !isKingDest) continue;
+      const occupant = state.board.get(nKey);
+      if (occupant) continue;
       cost.set(nKey, newCost);
       result.push(n);
-      if (!occupant) queue.push([newCost, n]);
+      queue.push([newCost, n]);
     }
   }
 
@@ -199,55 +283,57 @@ export function applyAction(state: GameState, action: Action): GameState {
   if (!piece) return state;
 
   const used = useCount(state, piece.id);
-  const cost =
-    action.kind === "move"
-      ? actionCost(ENERGY_COSTS[piece.type].move, used)
-      : actionCost(ENERGY_COSTS[piece.type].attack, used);
-
-  if (state.energy[state.currentPlayer] < cost) return state;
-
-  let next = spendEnergy(state, cost);
-  next = recordUse(next, piece.id);
+  const inspired = isInspired(state, piece.id);
 
   if (action.kind === "move") {
-    // Check rescue before placing — placePiece would overwrite the king in the map
-    const rescued = checkRescue(next, action.to, piece);
+    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
+    if (state.energy[state.currentPlayer] < moveCost) return state;
+
+    let next = inspired ? consumeInspiration(state, piece.id) : state;
+    next = spendEnergy(next, moveCost);
+    next = recordUse(next, piece.id);
     next = removePiece(next, from);
     next = placePiece(next, action.to, piece);
-    if (rescued) next = { ...next, winner: piece.owner };
-  } else {
-    next = removePiece(next, action.to);
-    next = checkAnnihilation(next, piece.owner);
+
+    // Crown win: king reaches center
+    if (piece.role === "king" && equals(action.to, CENTER_HEX)) {
+      next = { ...next, winner: piece.owner };
+    }
+
+    return next;
   }
+
+  // Ability
+  const abilityId = action.abilityId!;
+  const abilityDef = PIECE_DEFS[piece.type].abilities.find((a) => a.id === abilityId);
+  if (!abilityDef) return state;
+
+  const abilityCost = inspired ? 0 : actionCost(abilityDef.cost, used);
+  if (state.energy[state.currentPlayer] < abilityCost) return state;
+
+  let next = inspired ? consumeInspiration(state, piece.id) : state;
+  next = spendEnergy(next, abilityCost);
+  next = recordUse(next, piece.id);
+
+  // Resolve ability
+  next = ABILITY_HANDLERS[abilityId](next, action, piece);
+
+  // Check regicide: if any king was killed
+  next = checkRegicide(next);
 
   return next;
 }
 
-// Returns true if landing on this hex rescues own king
-function checkRescue(state: GameState, landedOn: Hex, mover: Piece): boolean {
-  if (mover.type === "king") return false;
-  const kingHex = findKing(state, mover.owner);
-  return kingHex !== null && equals(landedOn, kingHex);
-}
-
-function findKing(state: GameState, owner: PlayerId): Hex | null {
-  for (const [k, piece] of state.board) {
-    if (piece.type === "king" && piece.owner === owner) {
-      const [q, r] = k.split(",").map(Number);
-      return { q, r };
-    }
+function checkRegicide(state: GameState): GameState {
+  // If a king is missing from the board, the other player wins
+  let p0King = false;
+  let p1King = false;
+  for (const [, piece] of state.board) {
+    if (piece.role === "king" && piece.owner === 0) p0King = true;
+    if (piece.role === "king" && piece.owner === 1) p1King = true;
   }
-  return null;
-}
-
-function checkAnnihilation(state: GameState, attacker: PlayerId): GameState {
-  const opponent = (1 - attacker) as PlayerId;
-  const enemyFightingPiecesRemain = [...state.board.values()].some(
-    (p) => p.owner === opponent && p.type !== "king"
-  );
-  if (!enemyFightingPiecesRemain) {
-    return { ...state, winner: attacker };
-  }
+  if (!p0King) return { ...state, winner: 1 };
+  if (!p1King) return { ...state, winner: 0 };
   return state;
 }
 
@@ -255,7 +341,7 @@ export function endTurn(state: GameState): GameState {
   const next: PlayerId = state.currentPlayer === 0 ? 1 : 0;
   const turn = state.turn + 1;
   const maxEnergy = [...state.maxEnergy] as [number, number];
-  maxEnergy[next] = Math.min(10, maxEnergy[next] + 1);
+  maxEnergy[next] = Math.min(6, maxEnergy[next] + 1);
   const energy = [...state.energy] as [number, number];
   energy[next] = maxEnergy[next];
 
@@ -265,6 +351,8 @@ export function endTurn(state: GameState): GameState {
     turn,
     energy,
     maxEnergy,
-    usedThisTurn: new Map(), // reset on turn end
+    usedThisTurn: new Map(),
+    inspiredThisTurn: new Set(),
+    warDrumActive: new Set(),
   };
 }
