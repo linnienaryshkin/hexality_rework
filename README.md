@@ -2,8 +2,6 @@
 
 A turn-based hex strategy game. Rescue your captured king or destroy all enemy pieces.
 
-**[Play →](https://linnienaryshkin.github.io/hexality_rework/)**
-
 ## Pieces
 
 | | Piece | Move | Attack | Cost |
