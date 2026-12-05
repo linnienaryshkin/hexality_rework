@@ -12,7 +12,7 @@ Requires Node 24 ([nvm](https://github.com/nvm-sh/nvm) recommended).
 
 ```bash
 nvm use
-npm install
+npm ci
 npm run dev    # localhost:5173
 npm test
 npm run build

@@ -4,6 +4,7 @@
 
 - [Game Design Document](#game-design-document)
   - [Table of Contents](#table-of-contents)
+  - [Vocabulary](#vocabulary)
   - [Core Vision](#core-vision)
     - [Design Pillars](#design-pillars)
   - [Gameplay Loop \& Mechanics](#gameplay-loop--mechanics)
@@ -14,8 +15,10 @@
     - [Terrain](#terrain)
     - [Turn Timer](#turn-timer)
   - [Pieces](#pieces)
-    - [King Variants](#king-variants)
+    - [King](#king)
     - [Unit Pool](#unit-pool)
+      - [Heroes](#heroes)
+      - [Minions](#minions)
     - [Piece Rules](#piece-rules)
   - [Game World, Story, \& Levels](#game-world-story--levels)
     - [Factions](#factions)
@@ -23,6 +26,30 @@
   - [Art \& Audio Direction](#art--audio-direction)
   - [Technical \& Production Notes](#technical--production-notes)
   - [What's Missing](#whats-missing)
+
+## Vocabulary
+
+| Term | Definition |
+| ---- | ---------- |
+| **Hex** | A single cell on the board. All positions and ranges are measured in hex steps. |
+| **Board** | A radius-4 hexagonal grid (61 hexes total). |
+| **Center hex** | The single hex at (0,0). Only a king may occupy it; doing so wins instantly (Crown). |
+| **Piece** | Any unit on the board — king, hero, or minion. |
+| **King** | The royal piece. Losing it ends the game (Regicide). The only piece that can occupy the center hex. |
+| **Hero** | A named, unique unit. At most one of each hero type per squad. |
+| **Minion** | A generic unit. Multiple copies of the same type are allowed in a squad. |
+| **Squad** | One player's full army: king + heroes + minions. |
+| **Draft** | The automatic pre-game process that generates each player's squad within a shared budget. |
+| **Draft cost** | The budget value of a piece, used during drafting. |
+| **Energy** | The resource spent to move and use abilities. Refills fully each turn; unused energy is lost. |
+| **Escalating cost** | Reusing the same piece in one turn multiplies its cost: base × (times used + 1). |
+| **Ability** | A hex-targeted action a piece can perform, beyond basic movement. Each costs energy. |
+| **Range** | Maximum hex distance for an ability target, measured in straight hex steps. |
+| **Line of sight (LoS)** | A clear path between two hexes, unobstructed by pieces or stones. Required by some abilities. |
+| **Move** | Relocate a piece to a reachable empty hex within its move range. Always available unless locked. |
+| **Crown** | Win condition: move your king onto the center hex. |
+| **Regicide** | Win condition: kill the enemy king. |
+| **Turn** | One player's full action window, ending when they run out of energy or manually end their turn. |
 
 ## Core Vision
 
@@ -69,8 +96,9 @@ These two conditions create a tension triangle:
 
 ### Draft System
 
-- There is a pool of 8 unit types and 4 king variants.
-- Before each game, each player is randomly assigned 1 king variant + 4 units from the pool.
+- There is a pool of 1 king + 3 hero types + 2 minion types.
+- Before each game, each player gets: the king + up to all 3 heroes (one of each) + minions filling remaining budget.
+- Heroes are unique — at most one of each per squad. Minions are repeatable — multiple Soldiers and/or Archers allowed.
 - Draft is constrained by total piece budget (each piece has an internal draft cost).
 - Both sides get equal budget — composition differs, total value is the same.
 - Draft is fully automatic — game starts with armies already generated.
@@ -91,37 +119,37 @@ These two conditions create a tension triangle:
 
 Every piece has: move (always available) + N abilities (each hex-targeted, each costs energy). One piece per type per player — losing it means losing that capability permanently.
 
-### King Variants
+### King
 
-King starts on your side. Move range 1 for all variants. Losing your king = losing the game.
+King starts on your side. Move range 1. Losing your king = losing the game.
 
-| King          | Ability            | Cost | Description                                                     |
-| ------------- | ------------------ | ---- | --------------------------------------------------------------- |
-| 🏰 Commander  | Rally              | 2    | Pull target ally 1 hex toward king                              |
-| 📜 Sovereign  | Decree             | 3    | Reset target ally's "times used" counter this turn              |
-| ⚜️ Crusader   | Inspire            | 3    | Target ally's next action this turn costs 0 energy              |
-| 🥁 Warlord    | War Drum           | 3    | All allies within 2 hexes get +1 move range this turn           |
+| Piece   | Move | Ability | Cost | Description                                        |
+| ------- | ---- | ------- | ---- | -------------------------------------------------- |
+| 👑 King | 1    | Rally   | 2    | Pull target ally 1 hex toward king. Can also melee-attack adjacent enemies. |
 
 ### Unit Pool
 
-| Piece       | Move | Ability         | Range | Cost | Draft | Description                                                         |
-| ----------- | ---- | --------------- | ----- | ---- | ----- | ------------------------------------------------------------------- |
-| 🗡️ Vanguard | 2    | Charge + Push   | —     | 1    | 1     | Move to target hex, push adjacent enemy 1 hex away                  |
-| 🏹 Archer   | 1    | Shoot (kill)    | 3     | 2    | 2     | Kill target at range 3, requires line of sight (blocked by pieces/stones) |
-| 🛡️ Shield   | 1    | Guard           | adj   | 2    | 2     | Target adjacent ally survives one killing blow (lasts until Shield's next turn). Shield itself dies in one hit |
-| 🐎 Chariot  | 4*   | Ram (kill)      | —     | 1    | 1     | Moves only in straight lines. Ram = kill piece at end of charge     |
-| 🔮 Witch    | 1    | Swap            | 3     | 3    | 3     | Swap positions of any two pieces within range 3 of Witch            |
-| 🧲 Magnet   | 1    | Pull            | 2     | 2    | 2     | Drag target enemy 1-2 hexes toward Magnet                           |
-| ⛓️ Jailer   | 1    | Lock            | 2     | 2    | 2     | Target enemy cannot move next turn (can still use abilities)        |
-| ⛏️ Sapper   | 2    | Place/Destroy   | adj   | 2    | 2     | Place a stone on adjacent empty hex OR destroy adjacent stone in 1 action |
+Units are split into **heroes** (unique — at most one per squad) and **minions** (repeatable — multiple copies allowed).
 
-*Chariot move is 4 but restricted to single hex direction (straight line only).
+#### Heroes
+
+| Hero | Move | Ability | Range | Cost | Description |
+| ----------- | ---- | ------- | ----- | ---- | ------------------------------------------------------------- |
+| 🔮 Witch | 1 | Swap | 3 | 3 | Swap positions of any two pieces within range 3. Can melee-attack adjacent enemies. |
+| ⛓️ Jailer | 1 | Lock | 2 | 2 | Target enemy cannot move next turn (can still use abilities). Can melee-attack adjacent enemies. |
+| 🗡️ Assassin | 1 | Strike | 3 | 3 | Target an isolated enemy (no allied pieces adjacent to them) within range 3 — teleport to their hex and kill them. Can melee-attack adjacent enemies. |
+
+#### Minions
+
+| Minion      | Move | Ability      | Range | Cost | Description                                        |
+| ----------- | ---- | ------------ | ----- | ---- | -------------------------------------------------- |
+| ⚔️ Soldier | 1    | Melee Attack | adj   | 1    | Move 1 hex, kill adjacent enemy.                   |
+| 🏹 Archer   | 1    | Shoot (kill) | 2     | 2    | Kill target at range 2, requires line of sight (blocked by pieces/stones). |
 
 ### Piece Rules
 
 - All pieces die in one hit (except stones which take 2).
-- Shield's guard absorbs one killing blow, then pops.
-- King cannot be guarded (too strong) — or can it? TBD.
+- King and all heroes can melee-attack adjacent enemies (cost TBD).
 - Center hex: only kings can occupy it (instant crown win).
 
 ## Game World, Story, & Levels
@@ -153,7 +181,6 @@ Single fixed map (radius-4 hex board with starting stones and swamps). No level 
 
 ## What's Missing
 
-<!-- TODO:
 - [ ] Story / narrative premise
 - [ ] Multiple maps or map editor
 - [ ] Online multiplayer
@@ -166,4 +193,3 @@ Single fixed map (radius-4 hex board with starting stones and swamps). No level 
 - [ ] Exact draft budget math (total budget, piece costs)
 - [ ] Visual indicators for: guard status, lock status, stone HP
 - [ ] Sapper stone placement — can you wall in a king completely? (probably needs a rule against it)
--->

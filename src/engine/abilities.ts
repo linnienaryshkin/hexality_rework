@@ -17,10 +17,7 @@ import {
   placePiece,
   removePiece,
   damageStone,
-  guardPiece,
   lockPiece,
-  inspirePiece,
-  setWarDrum,
   isGuarded,
 } from "./state";
 import type { LegalMove, Action } from "./game";
@@ -110,22 +107,42 @@ function getAbilityCost(piece: Piece, abilityId: AbilityId, usedCount: number): 
   return ability.cost * (usedCount + 1);
 }
 
-const CENTER_HEX = hex(0, 0);
-
-function chargeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  // Charge uses BFS like a move but IS the ability — Vanguard moves there + pushes
+function meleeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "charge", state.usedThisTurn.get(piece.id) ?? 0);
+  const cost = getAbilityCost(piece, "melee", state.usedThisTurn.get(piece.id) ?? 0);
   if (cost > state.energy[state.currentPlayer]) return [];
 
-  const reachable = bfsReachableInternal(
-    state,
-    from,
-    PIECE_DEFS[piece.type].abilities[0].range,
-    piece
-  );
-  for (const to of reachable) {
-    moves.push({ kind: "ability", from, to, cost, abilityId: "charge", overlay: "attack" });
+  for (const to of neighbors(from)) {
+    if (!isOnBoardCheck(to)) continue;
+    const occupant = pieceAt(state, to);
+    if (occupant && occupant.owner !== piece.owner) {
+      moves.push({ kind: "ability", from, to, cost, abilityId: "melee", overlay: "attack" });
+    }
+  }
+  return moves;
+}
+
+function strikeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
+  // Assassin: target isolated enemy (no allied pieces adjacent to target) within range 3
+  const moves: LegalMove[] = [];
+  const cost = getAbilityCost(piece, "strike", state.usedThisTurn.get(piece.id) ?? 0);
+  if (cost > state.energy[state.currentPlayer]) return [];
+
+  const candidates = hexRange(from, 3);
+  for (const to of candidates) {
+    if (equals(to, from)) continue;
+    if (!isOnBoardCheck(to)) continue;
+    const target = pieceAt(state, to);
+    if (!target || target.owner === piece.owner) continue;
+
+    // Target must be isolated: no enemy (target's allies) adjacent to it
+    const isolated = neighbors(to).every((n) => {
+      const occ = pieceAt(state, n);
+      return !occ || occ.owner !== target.owner || equals(n, to);
+    });
+    if (isolated) {
+      moves.push({ kind: "ability", from, to, cost, abilityId: "strike", overlay: "attack" });
+    }
   }
   return moves;
 }
@@ -135,7 +152,8 @@ function shootTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const cost = getAbilityCost(piece, "shoot", state.usedThisTurn.get(piece.id) ?? 0);
   if (cost > state.energy[state.currentPlayer]) return [];
 
-  const candidates = hexRange(from, 3);
+  const abilityRange = PIECE_DEFS[piece.type].abilities.find((a) => a.id === "shoot")!.range;
+  const candidates = hexRange(from, abilityRange);
   for (const to of candidates) {
     if (equals(to, from)) continue;
     if (!isOnBoardCheck(to)) continue;
@@ -149,38 +167,6 @@ function shootTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
     if (state.stones.has(key(to))) {
       moves.push({ kind: "ability", from, to, cost, abilityId: "shoot", overlay: "attack" });
     }
-  }
-  return moves;
-}
-
-function guardTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "guard", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  for (const to of neighbors(from)) {
-    if (!isOnBoardCheck(to)) continue;
-    const occupant = pieceAt(state, to);
-    if (occupant && occupant.owner === piece.owner && occupant.id !== piece.id) {
-      moves.push({ kind: "ability", from, to, cost, abilityId: "guard", overlay: "support" });
-    }
-  }
-  return moves;
-}
-
-function ramTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "ram", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  const { ramTargets: targets } = straightLineReachable(
-    state,
-    from,
-    PIECE_DEFS[piece.type].moveRange,
-    piece
-  );
-  for (const { enemyHex } of targets) {
-    moves.push({ kind: "ability", from, to: enemyHex, cost, abilityId: "ram", overlay: "attack" });
   }
   return moves;
 }
@@ -203,23 +189,6 @@ function swapTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   return moves;
 }
 
-function pullTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "pull", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  const candidates = hexRange(from, 2);
-  for (const to of candidates) {
-    if (equals(to, from)) continue;
-    if (!isOnBoardCheck(to)) continue;
-    const occupant = pieceAt(state, to);
-    if (occupant && occupant.owner !== piece.owner) {
-      moves.push({ kind: "ability", from, to, cost, abilityId: "pull", overlay: "attack" });
-    }
-  }
-  return moves;
-}
-
 function lockTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "lock", state.usedThisTurn.get(piece.id) ?? 0);
@@ -232,43 +201,6 @@ function lockTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
     const occupant = pieceAt(state, to);
     if (occupant && occupant.owner !== piece.owner) {
       moves.push({ kind: "ability", from, to, cost, abilityId: "lock", overlay: "support" });
-    }
-  }
-  return moves;
-}
-
-function placeStoneTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "place-stone", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  for (const to of neighbors(from)) {
-    if (!isOnBoardCheck(to)) continue;
-    if (equals(to, CENTER_HEX)) continue;
-    if (state.stones.has(key(to))) continue;
-    if (state.board.has(key(to))) continue;
-    if (state.swamps.has(key(to))) continue;
-    moves.push({ kind: "ability", from, to, cost, abilityId: "place-stone", overlay: "terrain" });
-  }
-  return moves;
-}
-
-function destroyStoneTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "destroy-stone", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  for (const to of neighbors(from)) {
-    if (!isOnBoardCheck(to)) continue;
-    if (state.stones.has(key(to))) {
-      moves.push({
-        kind: "ability",
-        from,
-        to,
-        cost,
-        abilityId: "destroy-stone",
-        overlay: "terrain",
-      });
     }
   }
   return moves;
@@ -300,102 +232,46 @@ function rallyTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   return moves;
 }
 
-function decreeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "decree", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  for (const [k, occupant] of state.board) {
-    if (occupant.owner === piece.owner && occupant.id !== piece.id) {
-      const used = state.usedThisTurn.get(occupant.id) ?? 0;
-      if (used > 0) {
-        const [q, r] = k.split(",").map(Number);
-        moves.push({
-          kind: "ability",
-          from,
-          to: hex(q, r),
-          cost,
-          abilityId: "decree",
-          overlay: "support",
-        });
-      }
-    }
-  }
-  return moves;
-}
-
-function inspireTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const moves: LegalMove[] = [];
-  const cost = getAbilityCost(piece, "inspire", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  const candidates = hexRange(from, 2);
-  for (const to of candidates) {
-    if (equals(to, from)) continue;
-    if (!isOnBoardCheck(to)) continue;
-    const occupant = pieceAt(state, to);
-    if (occupant && occupant.owner === piece.owner && occupant.id !== piece.id) {
-      moves.push({ kind: "ability", from, to, cost, abilityId: "inspire", overlay: "support" });
-    }
-  }
-  return moves;
-}
-
-function warDrumTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
-  const cost = getAbilityCost(piece, "war-drum", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
-
-  // Self-cast: check if there are allies within 2 to buff
-  const candidates = hexRange(from, 2);
-  const hasAlly = candidates.some((h) => {
-    if (equals(h, from)) return false;
-    const occ = pieceAt(state, h);
-    return occ !== undefined && occ.owner === piece.owner;
-  });
-
-  if (!hasAlly) return [];
-  return [{ kind: "ability", from, to: from, cost, abilityId: "war-drum", overlay: "support" }];
-}
-
 export const ABILITY_TARGETS: Record<AbilityId, AbilityTargetFn> = {
-  charge: chargeTargets,
-  shoot: shootTargets,
-  guard: guardTargets,
-  ram: ramTargets,
-  swap: swapTargets,
-  pull: pullTargets,
-  lock: lockTargets,
-  "place-stone": placeStoneTargets,
-  "destroy-stone": destroyStoneTargets,
   rally: rallyTargets,
-  decree: decreeTargets,
-  inspire: inspireTargets,
-  "war-drum": warDrumTargets,
+  melee: meleeTargets,
+  swap: swapTargets,
+  lock: lockTargets,
+  strike: strikeTargets,
+  shoot: shootTargets,
 };
 
 // --- Ability Resolution ---
 
 export type AbilityHandler = (state: GameState, action: Action, piece: Piece) => GameState;
 
-function resolveCharge(state: GameState, action: Action, piece: Piece): GameState {
-  // Move Vanguard to target hex
-  let next = removePiece(state, action.from!);
-  next = placePiece(next, action.to, piece);
-
-  // Push all adjacent enemies 1 hex away from Vanguard's new position
-  for (const adj of neighbors(action.to)) {
-    if (!isOnBoardCheck(adj)) continue;
-    const occupant = pieceAt(next, adj);
-    if (occupant && occupant.owner !== piece.owner) {
-      const pushDir = subtract(adj, action.to);
-      const pushTo = add(adj, pushDir);
-      if (isOnBoardCheck(pushTo) && !next.stones.has(key(pushTo)) && !next.board.has(key(pushTo))) {
-        next = removePiece(next, adj);
-        next = placePiece(next, pushTo, occupant);
-      }
-      // If push destination is blocked, enemy stays (no kill)
-    }
+function resolveMelee(state: GameState, action: Action, _piece: Piece): GameState {
+  const target = pieceAt(state, action.to);
+  if (!target) return state;
+  if (isGuarded(state, target.id)) {
+    const guardedUntilTurn = new Map(state.guardedUntilTurn);
+    guardedUntilTurn.delete(target.id);
+    return { ...state, guardedUntilTurn };
   }
+  return removePiece(state, action.to);
+}
+
+function resolveStrike(state: GameState, action: Action, piece: Piece): GameState {
+  // Assassin teleports to target's hex and kills them
+  const target = pieceAt(state, action.to);
+  if (!target) return state;
+
+  let next = removePiece(state, action.from!);
+  // Kill target (respecting guard)
+  if (isGuarded(next, target.id)) {
+    const guardedUntilTurn = new Map(next.guardedUntilTurn);
+    guardedUntilTurn.delete(target.id);
+    next = { ...next, guardedUntilTurn };
+  } else {
+    next = removePiece(next, action.to);
+  }
+  // Teleport assassin to target's hex
+  next = placePiece(next, action.to, piece);
   return next;
 }
 
@@ -414,36 +290,6 @@ function resolveShoot(state: GameState, action: Action, _piece: Piece): GameStat
   return removePiece(state, action.to);
 }
 
-function resolveGuard(state: GameState, action: Action, _piece: Piece): GameState {
-  const target = pieceAt(state, action.to);
-  if (!target) return state;
-  return guardPiece(state, target.id, state.turn + 1);
-}
-
-function resolveRam(state: GameState, action: Action, piece: Piece): GameState {
-  // Chariot stops 1 hex before target, enemy dies
-  const enemyHex = action.to;
-  const dir = hexDirectionFrom(action.from!, enemyHex);
-  const dist = distance(action.from!, enemyHex);
-  const landHex = hex(action.from!.q + dir.q * (dist - 1), action.from!.r + dir.r * (dist - 1));
-
-  let next = removePiece(state, action.from!);
-  next = placePiece(next, landHex, piece);
-
-  // Check if targeting a stone
-  if (next.stones.has(key(enemyHex))) {
-    return damageStone(next, enemyHex);
-  }
-
-  const target = pieceAt(next, enemyHex);
-  if (target && isGuarded(next, target.id)) {
-    const guardedUntilTurn = new Map(next.guardedUntilTurn);
-    guardedUntilTurn.delete(target.id);
-    return { ...next, guardedUntilTurn };
-  }
-  return removePiece(next, enemyHex);
-}
-
 function resolveSwap(state: GameState, action: Action, _piece: Piece): GameState {
   const hex1 = action.to;
   const hex2 = action.to2!;
@@ -458,42 +304,10 @@ function resolveSwap(state: GameState, action: Action, _piece: Piece): GameState
   return next;
 }
 
-function resolvePull(state: GameState, action: Action, _piece: Piece): GameState {
-  const target = pieceAt(state, action.to);
-  if (!target) return state;
-
-  // Pull enemy toward Magnet: find hex 1 step closer
-  const pullHex = hexToward(action.to, action.from!);
-  if (
-    !pullHex ||
-    !isOnBoardCheck(pullHex) ||
-    state.stones.has(key(pullHex)) ||
-    state.board.has(key(pullHex))
-  ) {
-    return state;
-  }
-
-  let next = removePiece(state, action.to);
-  next = placePiece(next, pullHex, target);
-  return next;
-}
-
 function resolveLock(state: GameState, action: Action, _piece: Piece): GameState {
   const target = pieceAt(state, action.to);
   if (!target) return state;
   return lockPiece(state, target.id, state.turn + 1);
-}
-
-function resolvePlaceStone(state: GameState, action: Action, _piece: Piece): GameState {
-  const stones = new Map(state.stones);
-  stones.set(key(action.to), 2);
-  return { ...state, stones };
-}
-
-function resolveDestroyStone(state: GameState, action: Action, _piece: Piece): GameState {
-  const stones = new Map(state.stones);
-  stones.delete(key(action.to));
-  return { ...state, stones };
 }
 
 function resolveRally(state: GameState, action: Action, _piece: Piece): GameState {
@@ -515,48 +329,13 @@ function resolveRally(state: GameState, action: Action, _piece: Piece): GameStat
   return next;
 }
 
-function resolveDecree(state: GameState, action: Action, _piece: Piece): GameState {
-  const target = pieceAt(state, action.to);
-  if (!target) return state;
-  const usedThisTurn = new Map(state.usedThisTurn);
-  usedThisTurn.set(target.id, 0);
-  return { ...state, usedThisTurn };
-}
-
-function resolveInspire(state: GameState, action: Action, _piece: Piece): GameState {
-  const target = pieceAt(state, action.to);
-  if (!target) return state;
-  return inspirePiece(state, target.id);
-}
-
-function resolveWarDrum(state: GameState, action: Action, piece: Piece): GameState {
-  const from = action.from!;
-  const candidates = hexRange(from, 2);
-  const ids: string[] = [];
-  for (const h of candidates) {
-    if (equals(h, from)) continue;
-    const occ = pieceAt(state, h);
-    if (occ && occ.owner === piece.owner) {
-      ids.push(occ.id);
-    }
-  }
-  return setWarDrum(state, ids);
-}
-
 export const ABILITY_HANDLERS: Record<AbilityId, AbilityHandler> = {
-  charge: resolveCharge,
-  shoot: resolveShoot,
-  guard: resolveGuard,
-  ram: resolveRam,
-  swap: resolveSwap,
-  pull: resolvePull,
-  lock: resolveLock,
-  "place-stone": resolvePlaceStone,
-  "destroy-stone": resolveDestroyStone,
   rally: resolveRally,
-  decree: resolveDecree,
-  inspire: resolveInspire,
-  "war-drum": resolveWarDrum,
+  melee: resolveMelee,
+  swap: resolveSwap,
+  lock: resolveLock,
+  strike: resolveStrike,
+  shoot: resolveShoot,
 };
 
 // --- Helpers ---
@@ -576,56 +355,4 @@ function hexToward(from: Hex, toward: Hex): Hex | null {
     }
   }
   return add(from, bestDir);
-}
-
-function hexDirectionFrom(from: Hex, to: Hex): Hex {
-  const diff = subtract(to, from);
-  const d = distance(from, to);
-  if (d === 0) return hex(0, 0);
-  // Normalize to unit direction
-  for (const dir of DIRECTIONS) {
-    if (dir.q * d === diff.q && dir.r * d === diff.r) return dir;
-  }
-  // Fallback: find closest direction
-  let bestDir = DIRECTIONS[0];
-  let bestDot = -Infinity;
-  for (const dir of DIRECTIONS) {
-    const dot = dir.q * diff.q + dir.r * diff.r;
-    if (dot > bestDot) {
-      bestDot = dot;
-      bestDir = dir;
-    }
-  }
-  return bestDir;
-}
-
-// Internal BFS for ability targeting (same as game.ts bfsReachable but scoped here)
-function bfsReachableInternal(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
-  const cost = new Map<string, number>();
-  cost.set(key(from), 0);
-  const queue: [number, Hex][] = [[0, from]];
-  const result: Hex[] = [];
-
-  while (queue.length > 0) {
-    queue.sort((a, b) => a[0] - b[0]);
-    const [c, current] = queue.shift()!;
-
-    for (const n of neighbors(current)) {
-      if (!isOnBoardCheck(n)) continue;
-      if (state.stones.has(key(n))) continue;
-      if (equals(n, CENTER_HEX) && piece.role !== "king") continue;
-      const nKey = key(n);
-      const step = state.swamps.has(nKey) ? 2 : 1;
-      const newCost = c + step;
-      if (newCost > maxSteps) continue;
-      if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
-      const occupant = state.board.get(nKey);
-      if (occupant) continue;
-      cost.set(nKey, newCost);
-      result.push(n);
-      queue.push([newCost, n]);
-    }
-  }
-
-  return result;
 }

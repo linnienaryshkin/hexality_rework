@@ -6,9 +6,9 @@ import {
   PIECE_DEFS,
   AbilityId,
   KingType,
-  UnitType,
-  KING_TYPES,
-  UNIT_TYPES,
+  HeroType,
+  MinionType,
+  HERO_TYPES,
 } from "./pieces";
 import {
   GameState,
@@ -95,46 +95,61 @@ function makeSwamps(): Set<string> {
 
 // --- Draft ---
 
-const DRAFT_BUDGET = 7;
+// Budget: each player gets the king (free) + units totaling UNIT_BUDGET
+const UNIT_BUDGET = 7;
 
 interface DraftResult {
   king: KingType;
-  units: UnitType[];
+  units: (HeroType | MinionType)[];
 }
 
-function getValidCombinations(): UnitType[][] {
-  const results: UnitType[][] = [];
-  const pool = UNIT_TYPES;
+function getValidSquads(): (HeroType | MinionType)[][] {
+  const results: (HeroType | MinionType)[][] = [];
 
-  for (let a = 0; a < pool.length; a++) {
-    for (let b = a + 1; b < pool.length; b++) {
-      for (let c = b + 1; c < pool.length; c++) {
-        for (let d = c + 1; d < pool.length; d++) {
-          const combo = [pool[a], pool[b], pool[c], pool[d]];
-          const cost = combo.reduce((sum, t) => sum + PIECE_DEFS[t].draftCost, 0);
-          if (cost === DRAFT_BUDGET) results.push(combo);
-        }
-      }
+  // Try all subsets of heroes (0–3), fill remaining budget with minions
+  const heroSubsets: HeroType[][] = [[]];
+  for (const hero of HERO_TYPES) {
+    const len = heroSubsets.length;
+    for (let i = 0; i < len; i++) {
+      heroSubsets.push([...heroSubsets[i], hero]);
+    }
+  }
+
+  for (const heroes of heroSubsets) {
+    const heroCost = heroes.reduce((s, h) => s + PIECE_DEFS[h].draftCost, 0);
+    if (heroCost > UNIT_BUDGET) continue;
+    const remaining = UNIT_BUDGET - heroCost;
+
+    // Fill remaining with minions (all combos of soldier cost=1, archer cost=2)
+    const soldierCost = PIECE_DEFS["soldier"].draftCost;
+    const archerCost = PIECE_DEFS["archer"].draftCost;
+    for (let archers = 0; archers * archerCost <= remaining; archers++) {
+      const leftover = remaining - archers * archerCost;
+      if (leftover % soldierCost !== 0) continue;
+      const soldiers = leftover / soldierCost;
+      const minions: MinionType[] = [
+        ...Array(soldiers).fill("soldier"),
+        ...Array(archers).fill("archer"),
+      ];
+      if (minions.length === 0 && heroes.length === 0) continue;
+      results.push([...heroes, ...minions]);
     }
   }
   return results;
 }
 
-let cachedCombos: UnitType[][] | null = null;
+let cachedSquads: (HeroType | MinionType)[][] | null = null;
 
 function runDraft(): [DraftResult, DraftResult] {
-  if (!cachedCombos) cachedCombos = getValidCombinations();
-  const combos = cachedCombos;
+  if (!cachedSquads) cachedSquads = getValidSquads();
+  const squads = cachedSquads;
 
-  const king0 = KING_TYPES[Math.floor(Math.random() * KING_TYPES.length)];
-  const king1 = KING_TYPES[Math.floor(Math.random() * KING_TYPES.length)];
-
-  const units0 = combos[Math.floor(Math.random() * combos.length)];
-  const units1 = combos[Math.floor(Math.random() * combos.length)];
+  const units0 = squads[Math.floor(Math.random() * squads.length)];
+  const units1 = squads[Math.floor(Math.random() * squads.length)];
 
   return [
-    { king: king0, units: [...units0] },
-    { king: king1, units: [...units1] },
+    { king: "king", units: [...units0] },
+    { king: "king", units: [...units1] },
   ];
 }
 
@@ -142,13 +157,16 @@ function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
   return { id: `${owner}-${type}-${index}`, type, role: PIECE_DEFS[type].role, owner };
 }
 
-// Starting positions: king + 4 units per player in a symmetric fan
+// Starting positions: king + up to 7 units per player in a symmetric fan
 const PLAYER_0_POSITIONS: Hex[] = [
   hex(0, 3), // king
   hex(-1, 3), // unit 0
   hex(1, 2), // unit 1
   hex(-2, 3), // unit 2
   hex(2, 1), // unit 3
+  hex(-3, 4), // unit 4
+  hex(3, 1), // unit 5
+  hex(-2, 4), // unit 6
 ];
 
 const PLAYER_1_POSITIONS: Hex[] = [
@@ -157,6 +175,9 @@ const PLAYER_1_POSITIONS: Hex[] = [
   hex(-1, -2), // unit 1
   hex(2, -3), // unit 2
   hex(-2, -1), // unit 3
+  hex(3, -4), // unit 4
+  hex(-3, -1), // unit 5
+  hex(2, -4), // unit 6
 ];
 
 export function createInitialState(): GameState {
@@ -183,13 +204,13 @@ export function createInitialState(): GameState {
   // Player 0
   state = placePiece(state, PLAYER_0_POSITIONS[0], makePiece(draft0.king, 0, 0));
   for (let i = 0; i < draft0.units.length; i++) {
-    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(draft0.units[i], 0, 0));
+    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(draft0.units[i], 0, i));
   }
 
   // Player 1
   state = placePiece(state, PLAYER_1_POSITIONS[0], makePiece(draft1.king, 1, 0));
   for (let i = 0; i < draft1.units.length; i++) {
-    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(draft1.units[i], 1, 0));
+    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(draft1.units[i], 1, i));
   }
 
   return state;
