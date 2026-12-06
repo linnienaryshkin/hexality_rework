@@ -14,7 +14,7 @@ const COLORS = {
     legalMove: "#1a3a1a",
     legalAttack: "#4a1010",
     legalSupport: "#0a2a4a",
-    legalTerrain: "#3a3010",
+    legalHexType: "#3a3010",
     stone: "#1a1a1a",
     swamp: "#1a2e1a",
     center: "#2e2000",
@@ -25,7 +25,7 @@ const COLORS = {
     legalMove: "#4caf50",
     legalAttack: "#e53935",
     legalSupport: "#42a5f5",
-    legalTerrain: "#c8a030",
+    legalHexType: "#c8a030",
     stone: "#444444",
     swamp: "#2d5a2d",
     center: "#f5c842",
@@ -174,8 +174,8 @@ export function renderBoard(
   const legalSupportKeys = new Set(
     opts.legalMoves.filter((m) => m.overlay === "support").map((m) => key(m.to))
   );
-  const legalTerrainKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "terrain").map((m) => key(m.to))
+  const legalHexTypeKeys = new Set(
+    opts.legalMoves.filter((m) => m.overlay === "hextype").map((m) => key(m.to))
   );
 
   // Update hex highlights
@@ -191,7 +191,7 @@ export function renderBoard(
     const isLegalMove = !isStone && legalMoveKeys.has(hKey);
     const isLegalAttack = legalAttackKeys.has(hKey);
     const isLegalSupport = legalSupportKeys.has(hKey);
-    const isLegalTerrain = legalTerrainKeys.has(hKey);
+    const isLegalHexType = legalHexTypeKeys.has(hKey);
     const isHovered = !isStone && opts.hoveredHex !== null && equals(h, opts.hoveredHex);
 
     let fill = isStone
@@ -225,9 +225,9 @@ export function renderBoard(
       stroke = COLORS.stroke.legalSupport;
       strokeWidth = "2";
     }
-    if (isLegalTerrain) {
-      fill = COLORS.hex.legalTerrain;
-      stroke = COLORS.stroke.legalTerrain;
+    if (isLegalHexType) {
+      fill = COLORS.hex.legalHexType;
+      stroke = COLORS.stroke.legalHexType;
       strokeWidth = "2";
     }
     if (isSelected) {

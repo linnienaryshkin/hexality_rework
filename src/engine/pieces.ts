@@ -4,15 +4,15 @@ export type PieceType = "king" | "witch" | "jailer" | "assassin" | "soldier" | "
 
 export type KingType = "king";
 export type HeroType = "witch" | "jailer" | "assassin";
-export type MinionType = "soldier" | "archer";
-export type UnitType = HeroType | MinionType;
+export type PawnType = "soldier" | "archer";
+export type UnitType = HeroType | PawnType;
 
 export type PieceRole = "king" | "unit";
 export type MoveMotion = "free" | "straight";
-export type OverlayKind = "attack" | "support" | "terrain";
+export type OverlayKind = "attack" | "support" | "hextype";
 
 export const HERO_TYPES: HeroType[] = ["witch", "jailer", "assassin"];
-export const MINION_TYPES: MinionType[] = ["soldier", "archer"];
+export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
 export type AbilityId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
 
@@ -31,7 +31,7 @@ export interface PieceDef {
   moveCost: number;
   moveMotion: MoveMotion;
   abilities: AbilityDef[];
-  draftCost: number;
+  armyCost: number;
   emoji: string;
   name: string;
 }
@@ -44,7 +44,7 @@ export interface Piece {
 }
 
 export const KING_TYPES: KingType[] = ["king"];
-export const UNIT_TYPES: UnitType[] = [...HERO_TYPES, ...MINION_TYPES];
+export const UNIT_TYPES: UnitType[] = [...HERO_TYPES, ...PAWN_TYPES];
 
 export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   king: {
@@ -57,7 +57,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
       { id: "rally", cost: 2, range: 2, requiresLos: false, overlay: "support" },
       { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
     ],
-    draftCost: 0,
+    armyCost: 0,
     emoji: "👑",
     name: "King",
   },
@@ -71,7 +71,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
       { id: "swap", cost: 3, range: 3, requiresLos: false, overlay: "support" },
       { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
     ],
-    draftCost: 3,
+    armyCost: 3,
     emoji: "🧙",
     name: "Witch",
   },
@@ -85,7 +85,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
       { id: "lock", cost: 2, range: 2, requiresLos: false, overlay: "support" },
       { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
     ],
-    draftCost: 2,
+    armyCost: 2,
     emoji: "👮",
     name: "Jailer",
   },
@@ -99,7 +99,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
       { id: "strike", cost: 3, range: 3, requiresLos: false, overlay: "attack" },
       { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
     ],
-    draftCost: 3,
+    armyCost: 3,
     emoji: "🥷",
     name: "Assassin",
   },
@@ -110,7 +110,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [{ id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" }],
-    draftCost: 1,
+    armyCost: 1,
     emoji: "⚔️",
     name: "Soldier",
   },
@@ -121,7 +121,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [{ id: "shoot", cost: 2, range: 2, requiresLos: true, overlay: "attack" }],
-    draftCost: 2,
+    armyCost: 2,
     emoji: "🏹",
     name: "Archer",
   },

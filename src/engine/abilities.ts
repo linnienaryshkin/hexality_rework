@@ -110,7 +110,7 @@ function getAbilityCost(piece: Piece, abilityId: AbilityId, usedCount: number): 
 function meleeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "melee", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   for (const to of neighbors(from)) {
     if (!isOnBoardCheck(to)) continue;
@@ -126,7 +126,7 @@ function strikeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   // Assassin: target isolated enemy (no allied pieces adjacent to target) within range 3
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "strike", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   const candidates = hexRange(from, 3);
   for (const to of candidates) {
@@ -150,7 +150,7 @@ function strikeTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
 function shootTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "shoot", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   const abilityRange = PIECE_DEFS[piece.type].abilities.find((a) => a.id === "shoot")!.range;
   const candidates = hexRange(from, abilityRange);
@@ -175,7 +175,7 @@ function swapTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   // Returns valid first-targets for swap (any piece within range 3 except self)
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "swap", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   const candidates = hexRange(from, 3);
   for (const to of candidates) {
@@ -192,7 +192,7 @@ function swapTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
 function lockTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "lock", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   const candidates = hexRange(from, 2);
   for (const to of candidates) {
@@ -209,7 +209,7 @@ function lockTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
 function rallyTargets(state: GameState, from: Hex, piece: Piece): LegalMove[] {
   const moves: LegalMove[] = [];
   const cost = getAbilityCost(piece, "rally", state.usedThisTurn.get(piece.id) ?? 0);
-  if (cost > state.energy[state.currentPlayer]) return [];
+  if (cost > state.mana[state.currentPlayer]) return [];
 
   const candidates = hexRange(from, 2);
   for (const to of candidates) {

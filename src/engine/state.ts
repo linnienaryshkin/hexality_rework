@@ -6,8 +6,8 @@ export interface GameState {
   board: Map<string, Piece>;
   stones: Map<string, number>;
   swamps: Set<string>;
-  energy: [number, number];
-  maxEnergy: [number, number];
+  mana: [number, number];
+  maxMana: [number, number];
   usedThisTurn: Map<string, number>;
   guardedUntilTurn: Map<string, number>;
   lockedUntilTurn: Map<string, number>;
@@ -34,10 +34,10 @@ export function pieceAt(state: GameState, h: Hex): Piece | undefined {
   return state.board.get(key(h));
 }
 
-export function spendEnergy(state: GameState, amount: number): GameState {
-  const energy = [...state.energy] as [number, number];
-  energy[state.currentPlayer] -= amount;
-  return { ...state, energy };
+export function spendMana(state: GameState, amount: number): GameState {
+  const mana = [...state.mana] as [number, number];
+  mana[state.currentPlayer] -= amount;
+  return { ...state, mana };
 }
 
 export function recordUse(state: GameState, pieceId: string): GameState {

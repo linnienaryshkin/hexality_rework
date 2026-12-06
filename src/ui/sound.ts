@@ -81,7 +81,7 @@ export function playSupport() {
   osc.stop(ac.currentTime + 0.13);
 }
 
-export function playTerrain() {
+export function playHexType() {
   const ac = getCtx();
   const g = gain(ac, 0.3);
   const osc = ac.createOscillator();

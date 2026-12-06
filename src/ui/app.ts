@@ -11,7 +11,7 @@ import { PIECE_DEFS } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
-import { playMove, playAttack, playEndTurn, playWin, playSupport, playTerrain } from "./sound";
+import { playMove, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
 
 const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
 const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
@@ -204,7 +204,7 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
         if (abilityDef) {
           if (abilityDef.overlay === "attack") playAttack();
           else if (abilityDef.overlay === "support") playSupport();
-          else if (abilityDef.overlay === "terrain") playTerrain();
+          else if (abilityDef.overlay === "hextype") playHexType();
         }
       }
       disarmOnAction();
@@ -232,7 +232,7 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
       startChessClock();
     }
     const p = gameState.currentPlayer;
-    if (gameState.energy[p] === 0 || !hasAnyLegalMove(gameState)) {
+    if (gameState.mana[p] === 0 || !hasAnyLegalMove(gameState)) {
       startNoMovesAutoEnd();
     }
   }
@@ -279,8 +279,8 @@ function renderManaStrip(
   state: GameState,
   highlightCost: number | null
 ) {
-  const energy = state.energy[player];
-  const maxEnergy = state.maxEnergy[player];
+  const mana = state.mana[player];
+  const maxMana = state.maxMana[player];
   const color = PLAYER_COLOR[player];
   const isActive = state.currentPlayer === player && state.winner === null;
   const cost = isActive ? highlightCost : null;
@@ -290,10 +290,10 @@ function renderManaStrip(
 
   for (let i = 0; i < MAX_MANA; i++) {
     const pip = document.createElement("div");
-    if (i < energy) {
+    if (i < mana) {
       pip.className = cost !== null && i < cost ? "pip filled pip-spend" : "pip filled";
       pip.style.background = color;
-    } else if (i < maxEnergy) {
+    } else if (i < maxMana) {
       pip.className = cost !== null && i < cost ? "pip empty pip-short" : "pip empty";
       pip.style.background = color;
     } else if (cost !== null && i < cost) {
@@ -311,7 +311,7 @@ function renderManaStrip(
   labelEl.style.opacity = isActive ? "1" : "0.7";
 
   const countEl = el.querySelector(".mana-count") as HTMLElement;
-  countEl.textContent = `${energy}/${maxEnergy}`;
+  countEl.textContent = `${mana}/${maxMana}`;
   countEl.style.color = isActive ? color : "#6a5030";
   countEl.style.opacity = isActive ? "1" : "0.7";
 
@@ -533,7 +533,7 @@ function resetEndTurnArmed() {
 }
 
 function armOrFireEndTurn() {
-  if (gameState.energy[gameState.currentPlayer] === 0 || endTurnArmed) {
+  if (gameState.mana[gameState.currentPlayer] === 0 || endTurnArmed) {
     resetEndTurnArmed();
     doEndTurn();
   } else {
@@ -636,7 +636,7 @@ menuEndTurnBtn.className = "btn-end-turn";
 menuEndTurnBtn.style.cssText = "width:100%; position:relative; overflow:hidden;";
 menuEndTurnBtn.innerHTML = `<span>⏭ End Turn</span>`;
 menuEndTurnBtn.addEventListener("click", () => {
-  if (gameState.energy[gameState.currentPlayer] === 0 || endTurnArmed) {
+  if (gameState.mana[gameState.currentPlayer] === 0 || endTurnArmed) {
     settingsOverlay.classList.remove("open");
     resetEndTurnArmed();
     doEndTurn();

@@ -7,7 +7,7 @@ import {
   AbilityId,
   KingType,
   HeroType,
-  MinionType,
+  PawnType,
   HERO_TYPES,
 } from "./pieces";
 import {
@@ -15,7 +15,7 @@ import {
   pieceAt,
   placePiece,
   removePiece,
-  spendEnergy,
+  spendMana,
   recordUse,
   useCount,
   isLocked,
@@ -40,7 +40,7 @@ export interface LegalMove {
   to: Hex;
   cost: number;
   abilityId?: AbilityId;
-  overlay: "move" | "attack" | "support" | "terrain";
+  overlay: "move" | "attack" | "support" | "hextype";
 }
 
 // --- Board ---
@@ -93,20 +93,20 @@ function makeSwamps(): Set<string> {
   return new Set(SWAMP_HEXES.map(key));
 }
 
-// --- Draft ---
+// --- Army ---
 
 // Budget: each player gets the king (free) + units totaling UNIT_BUDGET
 const UNIT_BUDGET = 7;
 
-interface DraftResult {
+interface ArmyResult {
   king: KingType;
-  units: (HeroType | MinionType)[];
+  units: (HeroType | PawnType)[];
 }
 
-function getValidSquads(): (HeroType | MinionType)[][] {
-  const results: (HeroType | MinionType)[][] = [];
+function getValidArmies(): (HeroType | PawnType)[][] {
+  const results: (HeroType | PawnType)[][] = [];
 
-  // Try all subsets of heroes (0–3), fill remaining budget with minions
+  // Try all subsets of heroes (0–3), fill remaining budget with pawns
   const heroSubsets: HeroType[][] = [[]];
   for (const hero of HERO_TYPES) {
     const len = heroSubsets.length;
@@ -116,36 +116,36 @@ function getValidSquads(): (HeroType | MinionType)[][] {
   }
 
   for (const heroes of heroSubsets) {
-    const heroCost = heroes.reduce((s, h) => s + PIECE_DEFS[h].draftCost, 0);
+    const heroCost = heroes.reduce((s, h) => s + PIECE_DEFS[h].armyCost, 0);
     if (heroCost > UNIT_BUDGET) continue;
     const remaining = UNIT_BUDGET - heroCost;
 
-    // Fill remaining with minions (all combos of soldier cost=1, archer cost=2)
-    const soldierCost = PIECE_DEFS["soldier"].draftCost;
-    const archerCost = PIECE_DEFS["archer"].draftCost;
+    // Fill remaining with pawns (all combos of soldier cost=1, archer cost=2)
+    const soldierCost = PIECE_DEFS["soldier"].armyCost;
+    const archerCost = PIECE_DEFS["archer"].armyCost;
     for (let archers = 0; archers * archerCost <= remaining; archers++) {
       const leftover = remaining - archers * archerCost;
       if (leftover % soldierCost !== 0) continue;
       const soldiers = leftover / soldierCost;
-      const minions: MinionType[] = [
+      const pawns: PawnType[] = [
         ...Array(soldiers).fill("soldier"),
         ...Array(archers).fill("archer"),
       ];
-      if (minions.length === 0 && heroes.length === 0) continue;
-      results.push([...heroes, ...minions]);
+      if (pawns.length === 0 && heroes.length === 0) continue;
+      results.push([...heroes, ...pawns]);
     }
   }
   return results;
 }
 
-let cachedSquads: (HeroType | MinionType)[][] | null = null;
+let cachedArmies: (HeroType | PawnType)[][] | null = null;
 
-function runDraft(): [DraftResult, DraftResult] {
-  if (!cachedSquads) cachedSquads = getValidSquads();
-  const squads = cachedSquads;
+function buildArmies(): [ArmyResult, ArmyResult] {
+  if (!cachedArmies) cachedArmies = getValidArmies();
+  const armies = cachedArmies;
 
-  const units0 = squads[Math.floor(Math.random() * squads.length)];
-  const units1 = squads[Math.floor(Math.random() * squads.length)];
+  const units0 = armies[Math.floor(Math.random() * armies.length)];
+  const units1 = armies[Math.floor(Math.random() * armies.length)];
 
   return [
     { king: "king", units: [...units0] },
@@ -187,8 +187,8 @@ export function createInitialState(): GameState {
     board: new Map(),
     stones,
     swamps,
-    energy: [1, 1],
-    maxEnergy: [1, 1],
+    mana: [1, 1],
+    maxMana: [1, 1],
     usedThisTurn: new Map(),
     guardedUntilTurn: new Map(),
     lockedUntilTurn: new Map(),
@@ -199,18 +199,18 @@ export function createInitialState(): GameState {
     winner: null,
   };
 
-  const [draft0, draft1] = runDraft();
+  const [army0, army1] = buildArmies();
 
   // Player 0
-  state = placePiece(state, PLAYER_0_POSITIONS[0], makePiece(draft0.king, 0, 0));
-  for (let i = 0; i < draft0.units.length; i++) {
-    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(draft0.units[i], 0, i));
+  state = placePiece(state, PLAYER_0_POSITIONS[0], makePiece(army0.king, 0, 0));
+  for (let i = 0; i < army0.units.length; i++) {
+    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(army0.units[i], 0, i));
   }
 
   // Player 1
-  state = placePiece(state, PLAYER_1_POSITIONS[0], makePiece(draft1.king, 1, 0));
-  for (let i = 0; i < draft1.units.length; i++) {
-    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(draft1.units[i], 1, i));
+  state = placePiece(state, PLAYER_1_POSITIONS[0], makePiece(army1.king, 1, 0));
+  for (let i = 0; i < army1.units.length; i++) {
+    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(army1.units[i], 1, i));
   }
 
   return state;
@@ -226,7 +226,7 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
   const piece = pieceAt(state, from);
   if (!piece || piece.owner !== state.currentPlayer) return [];
 
-  const energy = state.energy[state.currentPlayer];
+  const mana = state.mana[state.currentPlayer];
   const moves: LegalMove[] = [];
   const used = useCount(state, piece.id);
   const inspired = isInspired(state, piece.id);
@@ -235,7 +235,7 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
   // Move generation (unless locked)
   if (!locked) {
     const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
-    if (energy >= moveCost) {
+    if (mana >= moveCost) {
       const def = PIECE_DEFS[piece.type];
       const moveRange = state.warDrumActive.has(piece.id) ? def.moveRange + 1 : def.moveRange;
 
@@ -308,10 +308,10 @@ export function applyAction(state: GameState, action: Action): GameState {
 
   if (action.kind === "move") {
     const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
-    if (state.energy[state.currentPlayer] < moveCost) return state;
+    if (state.mana[state.currentPlayer] < moveCost) return state;
 
     let next = inspired ? consumeInspiration(state, piece.id) : state;
-    next = spendEnergy(next, moveCost);
+    next = spendMana(next, moveCost);
     next = recordUse(next, piece.id);
     next = removePiece(next, from);
     next = placePiece(next, action.to, piece);
@@ -330,10 +330,10 @@ export function applyAction(state: GameState, action: Action): GameState {
   if (!abilityDef) return state;
 
   const abilityCost = inspired ? 0 : actionCost(abilityDef.cost, used);
-  if (state.energy[state.currentPlayer] < abilityCost) return state;
+  if (state.mana[state.currentPlayer] < abilityCost) return state;
 
   let next = inspired ? consumeInspiration(state, piece.id) : state;
-  next = spendEnergy(next, abilityCost);
+  next = spendMana(next, abilityCost);
   next = recordUse(next, piece.id);
 
   // Resolve ability
@@ -361,17 +361,17 @@ function checkRegicide(state: GameState): GameState {
 export function endTurn(state: GameState): GameState {
   const next: PlayerId = state.currentPlayer === 0 ? 1 : 0;
   const turn = state.turn + 1;
-  const maxEnergy = [...state.maxEnergy] as [number, number];
-  maxEnergy[next] = Math.min(6, maxEnergy[next] + 1);
-  const energy = [...state.energy] as [number, number];
-  energy[next] = maxEnergy[next];
+  const maxMana = [...state.maxMana] as [number, number];
+  maxMana[next] = Math.min(6, maxMana[next] + 1);
+  const mana = [...state.mana] as [number, number];
+  mana[next] = maxMana[next];
 
   return {
     ...state,
     currentPlayer: next,
     turn,
-    energy,
-    maxEnergy,
+    mana,
+    maxMana,
     usedThisTurn: new Map(),
     inspiredThisTurn: new Set(),
     warDrumActive: new Set(),
