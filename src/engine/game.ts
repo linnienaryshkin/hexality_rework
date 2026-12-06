@@ -228,13 +228,13 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
 
   const mana = state.mana[state.currentPlayer];
   const moves: LegalMove[] = [];
-  const used = useCount(state, piece.id);
+  const moveUsed = useCount(state, piece.id, "move");
   const inspired = isInspired(state, piece.id);
   const locked = isLocked(state, piece.id);
 
   // Move generation (unless locked)
   if (!locked) {
-    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
+    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, moveUsed);
     if (mana >= moveCost) {
       const def = PIECE_DEFS[piece.type];
       const moveRange = state.warDrumActive.has(piece.id) ? def.moveRange + 1 : def.moveRange;
@@ -303,16 +303,16 @@ export function applyAction(state: GameState, action: Action): GameState {
   const piece = pieceAt(state, from);
   if (!piece) return state;
 
-  const used = useCount(state, piece.id);
   const inspired = isInspired(state, piece.id);
 
   if (action.kind === "move") {
-    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, used);
+    const moveUsed = useCount(state, piece.id, "move");
+    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, moveUsed);
     if (state.mana[state.currentPlayer] < moveCost) return state;
 
     let next = inspired ? consumeInspiration(state, piece.id) : state;
     next = spendMana(next, moveCost);
-    next = recordUse(next, piece.id);
+    next = recordUse(next, piece.id, "move");
     next = removePiece(next, from);
     next = placePiece(next, action.to, piece);
 
@@ -329,12 +329,13 @@ export function applyAction(state: GameState, action: Action): GameState {
   const abilityDef = PIECE_DEFS[piece.type].abilities.find((a) => a.id === abilityId);
   if (!abilityDef) return state;
 
-  const abilityCost = inspired ? 0 : actionCost(abilityDef.cost, used);
+  const abilityUsed = useCount(state, piece.id, abilityId);
+  const abilityCost = inspired ? 0 : actionCost(abilityDef.cost, abilityUsed);
   if (state.mana[state.currentPlayer] < abilityCost) return state;
 
   let next = inspired ? consumeInspiration(state, piece.id) : state;
   next = spendMana(next, abilityCost);
-  next = recordUse(next, piece.id);
+  next = recordUse(next, piece.id, abilityId);
 
   // Resolve ability
   next = ABILITY_HANDLERS[abilityId](next, action, piece);

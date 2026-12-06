@@ -16,12 +16,32 @@ export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
 export type AbilityId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
 
+// Who this ability can target
+export type TargetFilter =
+  | "enemy-piece" // any enemy piece (not stone)
+  | "enemy-or-stone" // enemy piece OR stone
+  | "ally-piece" // any friendly piece (not self)
+  | "any-piece" // any piece (not self)
+  | "stone"; // only stones
+
+// What happens when the ability resolves
+export type AbilityEffect =
+  | "kill" // remove target piece (respects guard)
+  | "damage-stone" // deal 1 HP to stone
+  | "kill-or-damage-stone" // kill piece or damage stone, depending on target
+  | "lock" // prevent target from moving next turn
+  | "swap" // swap two pieces (needs to2)
+  | "rally" // pull ally 1 step toward caster
+  | "teleport-kill"; // caster teleports to target hex and kills them
+
 export interface AbilityDef {
   id: AbilityId;
   cost: number;
   range: number;
   requiresLos: boolean;
   overlay: OverlayKind;
+  targetFilter: TargetFilter;
+  effect: AbilityEffect;
 }
 
 export interface PieceDef {
@@ -54,8 +74,24 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [
-      { id: "rally", cost: 2, range: 2, requiresLos: false, overlay: "support" },
-      { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
+      {
+        id: "melee",
+        cost: 1,
+        range: 1,
+        requiresLos: false,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+      {
+        id: "rally",
+        cost: 2,
+        range: 2,
+        requiresLos: false,
+        overlay: "support",
+        targetFilter: "ally-piece",
+        effect: "rally",
+      },
     ],
     armyCost: 0,
     emoji: "👑",
@@ -68,8 +104,24 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [
-      { id: "swap", cost: 3, range: 3, requiresLos: false, overlay: "support" },
-      { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
+      {
+        id: "melee",
+        cost: 1,
+        range: 1,
+        requiresLos: false,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+      {
+        id: "swap",
+        cost: 3,
+        range: 3,
+        requiresLos: false,
+        overlay: "support",
+        targetFilter: "any-piece",
+        effect: "swap",
+      },
     ],
     armyCost: 3,
     emoji: "🧙",
@@ -82,8 +134,24 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [
-      { id: "lock", cost: 2, range: 2, requiresLos: false, overlay: "support" },
-      { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
+      {
+        id: "melee",
+        cost: 1,
+        range: 1,
+        requiresLos: false,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+      {
+        id: "lock",
+        cost: 2,
+        range: 2,
+        requiresLos: false,
+        overlay: "support",
+        targetFilter: "enemy-piece",
+        effect: "lock",
+      },
     ],
     armyCost: 2,
     emoji: "👮",
@@ -96,8 +164,24 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveCost: 1,
     moveMotion: "free",
     abilities: [
-      { id: "strike", cost: 3, range: 3, requiresLos: false, overlay: "attack" },
-      { id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" },
+      {
+        id: "melee",
+        cost: 1,
+        range: 1,
+        requiresLos: false,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+      {
+        id: "strike",
+        cost: 3,
+        range: 3,
+        requiresLos: true,
+        overlay: "attack",
+        targetFilter: "enemy-piece",
+        effect: "teleport-kill",
+      },
     ],
     armyCost: 3,
     emoji: "🥷",
@@ -109,7 +193,17 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveRange: 1,
     moveCost: 1,
     moveMotion: "free",
-    abilities: [{ id: "melee", cost: 1, range: 1, requiresLos: false, overlay: "attack" }],
+    abilities: [
+      {
+        id: "melee",
+        cost: 1,
+        range: 1,
+        requiresLos: false,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+    ],
     armyCost: 1,
     emoji: "⚔️",
     name: "Soldier",
@@ -120,7 +214,17 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     moveRange: 1,
     moveCost: 1,
     moveMotion: "free",
-    abilities: [{ id: "shoot", cost: 2, range: 2, requiresLos: true, overlay: "attack" }],
+    abilities: [
+      {
+        id: "shoot",
+        cost: 2,
+        range: 2,
+        requiresLos: true,
+        overlay: "attack",
+        targetFilter: "enemy-or-stone",
+        effect: "kill-or-damage-stone",
+      },
+    ],
     armyCost: 2,
     emoji: "🏹",
     name: "Archer",

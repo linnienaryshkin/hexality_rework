@@ -40,14 +40,16 @@ export function spendMana(state: GameState, amount: number): GameState {
   return { ...state, mana };
 }
 
-export function recordUse(state: GameState, pieceId: string): GameState {
+// Keys are "${pieceId}:${abilityId}" or "${pieceId}:move"
+export function recordUse(state: GameState, pieceId: string, action: string): GameState {
   const usedThisTurn = new Map(state.usedThisTurn);
-  usedThisTurn.set(pieceId, (usedThisTurn.get(pieceId) ?? 0) + 1);
+  const k = `${pieceId}:${action}`;
+  usedThisTurn.set(k, (usedThisTurn.get(k) ?? 0) + 1);
   return { ...state, usedThisTurn };
 }
 
-export function useCount(state: GameState, pieceId: string): number {
-  return state.usedThisTurn.get(pieceId) ?? 0;
+export function useCount(state: GameState, pieceId: string, action: string): number {
+  return state.usedThisTurn.get(`${pieceId}:${action}`) ?? 0;
 }
 
 export function setStoneHp(state: GameState, h: Hex, hp: number): GameState {
