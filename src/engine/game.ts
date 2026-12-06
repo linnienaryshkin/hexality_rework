@@ -4,7 +4,7 @@ import {
   PieceType,
   PlayerId,
   PIECE_DEFS,
-  AbilityId,
+  MoveId,
   KingType,
   HeroType,
   PawnType,
@@ -16,39 +16,39 @@ import {
   placePiece,
   removePiece,
   spendMana,
-  recordUse,
-  useCount,
+  recordExhaustion,
+  exhaustCount,
   isLocked,
   isInspired,
   consumeInspiration,
 } from "./state";
-import { ABILITY_TARGETS, ABILITY_HANDLERS, straightLineReachable } from "./abilities";
+import { MOVE_TARGETS, MOVE_HANDLERS, straightLineReachable } from "./moves";
 
-export type ActionKind = "move" | "ability" | "end-turn";
+export type MoveKind = "walk" | "named" | "end-turn";
 
 export interface Action {
-  kind: ActionKind;
+  kind: MoveKind;
   from?: Hex;
   to: Hex;
-  abilityId?: AbilityId;
+  moveId?: MoveId;
   to2?: Hex;
 }
 
 export interface LegalMove {
-  kind: "move" | "ability";
+  kind: "walk" | "named";
   from: Hex;
   to: Hex;
   cost: number;
-  abilityId?: AbilityId;
-  overlay: "move" | "attack" | "support" | "hextype";
+  moveId?: MoveId;
+  overlay: "walk" | "attack" | "support" | "hextype";
 }
 
 // --- Board ---
 
 const BOARD_RADIUS = 4;
-const CENTER_HEX = hex(0, 0);
+const CROWN = hex(0, 0);
 
-export { CENTER_HEX };
+export { CROWN };
 
 export function boardHexes(): Hex[] {
   const results: Hex[] = [];
@@ -80,17 +80,31 @@ const STONE_HEXES: Hex[] = [
   hex(0, -2),
 ];
 
-// Symmetric swamp pairs
-const SWAMP_HEXES: Hex[] = [hex(-1, -1), hex(1, 1), hex(2, -2), hex(-2, 2)];
+// Trampoline pairs: [launch hex, landing hex] — stepping on launch teleports piece to landing
+// Two symmetric trampolines, each with their own independent landing hex nearby
+export const TRAMPOLINE_PAIRS: [Hex, Hex][] = [
+  [hex(-3, 1), hex(0, 1)],
+  [hex(3, -1), hex(0, -1)],
+];
 
-function makeStones(): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const h of STONE_HEXES) m.set(key(h), 2);
-  return m;
-}
+const TRAMPOLINE_SOURCES = new Map<string, Hex>(
+  TRAMPOLINE_PAIRS.map(([src, dst]) => [key(src), dst])
+);
 
-function makeSwamps(): Set<string> {
-  return new Set(SWAMP_HEXES.map(key));
+export const TRAMPOLINE_LANDING_KEYS = new Set(TRAMPOLINE_PAIRS.map(([, dst]) => key(dst)));
+
+const MANA_PICKUP_SPAWN_BASE = 0.25;
+const MANA_PICKUP_SPAWN_INCREMENT = 0.25;
+
+// All special hex keys — used to filter valid ManaPickup spawn locations
+const SPECIAL_HEX_KEYS = new Set<string>([
+  ...STONE_HEXES.map(key),
+  key(CROWN),
+  ...TRAMPOLINE_PAIRS.flatMap(([src, dst]) => [key(src), key(dst)]),
+]);
+
+function makeStones(): Set<string> {
+  return new Set(STONE_HEXES.map(key));
 }
 
 // --- Army ---
@@ -182,14 +196,12 @@ const PLAYER_1_POSITIONS: Hex[] = [
 
 export function createInitialState(): GameState {
   const stones = makeStones();
-  const swamps = makeSwamps();
   let state: GameState = {
     board: new Map(),
     stones,
-    swamps,
     mana: [1, 1],
     maxMana: [1, 1],
-    usedThisTurn: new Map(),
+    exhaustion: new Map(),
     guardedUntilTurn: new Map(),
     lockedUntilTurn: new Map(),
     inspiredThisTurn: new Set(),
@@ -197,6 +209,9 @@ export function createInitialState(): GameState {
     turn: 0,
     currentPlayer: 0,
     winner: null,
+    manaPickup: null,
+    manaPickupCooldown: 3,
+    manaPickupDrought: 0,
   };
 
   const [army0, army1] = buildArmies();
@@ -216,10 +231,10 @@ export function createInitialState(): GameState {
   return state;
 }
 
-// --- Legal moves ---
+// --- Legal actions ---
 
-export function actionCost(base: number, timesUsed: number): number {
-  return base * (timesUsed + 1);
+export function exhaustCost(base: number, exhausted: number): number {
+  return base * (exhausted + 1);
 }
 
 export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
@@ -228,36 +243,36 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
 
   const mana = state.mana[state.currentPlayer];
   const moves: LegalMove[] = [];
-  const moveUsed = useCount(state, piece.id, "move");
+  const exhausted = exhaustCount(state, piece.id);
   const inspired = isInspired(state, piece.id);
   const locked = isLocked(state, piece.id);
 
-  // Move generation (unless locked)
+  // Walk generation (unless locked)
   if (!locked) {
-    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, moveUsed);
-    if (mana >= moveCost) {
+    const walkCost = inspired ? 0 : exhaustCost(PIECE_DEFS[piece.type].walkCost, exhausted);
+    if (mana >= walkCost) {
       const def = PIECE_DEFS[piece.type];
-      const moveRange = state.warDrumActive.has(piece.id) ? def.moveRange + 1 : def.moveRange;
+      const walkRange = state.warDrumActive.has(piece.id) ? def.walkRange + 1 : def.walkRange;
 
-      if (def.moveMotion === "straight") {
-        const { moves: straightMoves } = straightLineReachable(state, from, moveRange, piece);
+      if (def.walkMotion === "straight") {
+        const { moves: straightMoves } = straightLineReachable(state, from, walkRange, piece);
         for (const to of straightMoves) {
-          moves.push({ kind: "move", from, to, cost: moveCost, overlay: "move" });
+          moves.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
         }
       } else {
-        const reachable = bfsReachable(state, from, moveRange, piece);
+        const reachable = bfsReachable(state, from, walkRange, piece);
         for (const to of reachable) {
-          moves.push({ kind: "move", from, to, cost: moveCost, overlay: "move" });
+          moves.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
         }
       }
     }
   }
 
-  // Ability generation
+  // Named move generation
   const def = PIECE_DEFS[piece.type];
-  for (const ability of def.abilities) {
-    const abilityMoves = ABILITY_TARGETS[ability.id](state, from, piece);
-    moves.push(...abilityMoves);
+  for (const namedMove of def.moves) {
+    const namedMoves = MOVE_TARGETS[namedMove.id](state, from, piece);
+    moves.push(...namedMoves);
   }
 
   return moves;
@@ -276,11 +291,10 @@ function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piec
     for (const n of neighbors(current)) {
       if (!isOnBoard(n)) continue;
       if (state.stones.has(key(n))) continue;
-      // Center hex blocks non-kings
-      if (equals(n, CENTER_HEX) && piece.role !== "king") continue;
+      // CrownH blocks non-kings
+      if (equals(n, CROWN) && piece.role !== "king") continue;
       const nKey = key(n);
-      const step = state.swamps.has(nKey) ? 2 : 1;
-      const newCost = c + step;
+      const newCost = c + 1;
       if (newCost > maxSteps) continue;
       if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
       const occupant = state.board.get(nKey);
@@ -305,40 +319,57 @@ export function applyAction(state: GameState, action: Action): GameState {
 
   const inspired = isInspired(state, piece.id);
 
-  if (action.kind === "move") {
-    const moveUsed = useCount(state, piece.id, "move");
-    const moveCost = inspired ? 0 : actionCost(PIECE_DEFS[piece.type].moveCost, moveUsed);
-    if (state.mana[state.currentPlayer] < moveCost) return state;
+  if (action.kind === "walk") {
+    const exhausted = exhaustCount(state, piece.id);
+    const walkCost = inspired ? 0 : exhaustCost(PIECE_DEFS[piece.type].walkCost, exhausted);
+    if (state.mana[state.currentPlayer] < walkCost) return state;
 
     let next = inspired ? consumeInspiration(state, piece.id) : state;
-    next = spendMana(next, moveCost);
-    next = recordUse(next, piece.id, "move");
+    next = spendMana(next, walkCost);
+    next = recordExhaustion(next, piece.id, "walk");
     next = removePiece(next, from);
+
+    // Trampoline: forced jump to landing hex, kills any occupant there
+    const trampolineDest = TRAMPOLINE_SOURCES.get(key(action.to));
+    if (trampolineDest) {
+      next = removePiece(next, trampolineDest);
+      next = placePiece(next, trampolineDest, piece);
+      next = checkRegicide(next);
+      return next;
+    }
+
     next = placePiece(next, action.to, piece);
 
-    // Crown win: king reaches center
-    if (piece.role === "king" && equals(action.to, CENTER_HEX)) {
+    // ManaPickup: collect if landing on pickup hex
+    if (next.manaPickup === key(action.to)) {
+      const mana = [...next.mana] as [number, number];
+      mana[piece.owner] = Math.min(next.maxMana[piece.owner], mana[piece.owner] + 3);
+      next = { ...next, mana, manaPickup: null, manaPickupCooldown: 3, manaPickupDrought: 0 };
+    }
+
+    // Crown win: king reaches crown hex
+    if (piece.role === "king" && equals(action.to, CROWN)) {
       next = { ...next, winner: piece.owner };
     }
 
     return next;
   }
 
-  // Ability
-  const abilityId = action.abilityId!;
-  const abilityDef = PIECE_DEFS[piece.type].abilities.find((a) => a.id === abilityId);
-  if (!abilityDef) return state;
+  // Named move
+  const moveId = action.moveId!;
+  const moveDef = PIECE_DEFS[piece.type].moves.find((a) => a.id === moveId);
+  if (!moveDef) return state;
 
-  const abilityUsed = useCount(state, piece.id, abilityId);
-  const abilityCost = inspired ? 0 : actionCost(abilityDef.cost, abilityUsed);
-  if (state.mana[state.currentPlayer] < abilityCost) return state;
+  const exhausted = exhaustCount(state, piece.id);
+  const namedMoveCost = inspired ? 0 : exhaustCost(moveDef.cost, exhausted);
+  if (state.mana[state.currentPlayer] < namedMoveCost) return state;
 
   let next = inspired ? consumeInspiration(state, piece.id) : state;
-  next = spendMana(next, abilityCost);
-  next = recordUse(next, piece.id, abilityId);
+  next = spendMana(next, namedMoveCost);
+  next = recordExhaustion(next, piece.id, moveId);
 
-  // Resolve ability
-  next = ABILITY_HANDLERS[abilityId](next, action, piece);
+  // Resolve named move
+  next = MOVE_HANDLERS[moveId](next, action, piece);
 
   // Check regicide: if any king was killed
   next = checkRegicide(next);
@@ -367,16 +398,51 @@ export function endTurn(state: GameState): GameState {
   const mana = [...state.mana] as [number, number];
   mana[next] = maxMana[next];
 
+  let manaPickup = state.manaPickup;
+  let manaPickupCooldown = state.manaPickupCooldown;
+  let manaPickupDrought = state.manaPickupDrought;
+
+  if (manaPickup === null) {
+    if (manaPickupCooldown > 0) {
+      manaPickupCooldown -= 1;
+    } else {
+      const spawnChance = MANA_PICKUP_SPAWN_BASE + MANA_PICKUP_SPAWN_INCREMENT * manaPickupDrought;
+      if (Math.random() < spawnChance) {
+        const spawnHex = randomEmptyNonSpecialHex({ ...state, mana, maxMana });
+        if (spawnHex) {
+          manaPickup = spawnHex;
+          manaPickupDrought = 0;
+        } else {
+          manaPickupDrought += 1;
+        }
+      } else {
+        manaPickupDrought += 1;
+      }
+    }
+  }
+
   return {
     ...state,
     currentPlayer: next,
     turn,
     mana,
     maxMana,
-    usedThisTurn: new Map(),
+    exhaustion: new Map(),
     inspiredThisTurn: new Set(),
     warDrumActive: new Set(),
+    manaPickup,
+    manaPickupCooldown,
+    manaPickupDrought,
   };
+}
+
+function randomEmptyNonSpecialHex(state: GameState): string | null {
+  const candidates = boardHexes().filter((h) => {
+    const k = key(h);
+    return !SPECIAL_HEX_KEYS.has(k) && !state.board.has(k);
+  });
+  if (candidates.length === 0) return null;
+  return key(candidates[Math.floor(Math.random() * candidates.length)]);
 }
 
 export function hasAnyLegalMove(state: GameState): boolean {

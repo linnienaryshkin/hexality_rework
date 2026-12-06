@@ -8,15 +8,15 @@ export type PawnType = "soldier" | "archer";
 export type UnitType = HeroType | PawnType;
 
 export type PieceRole = "king" | "unit";
-export type MoveMotion = "free" | "straight";
-export type OverlayKind = "attack" | "support" | "hextype";
+export type WalkMotion = "free" | "straight";
+export type OverlayKind = "walk" | "attack" | "support" | "hextype";
 
 export const HERO_TYPES: HeroType[] = ["witch", "jailer", "assassin"];
 export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
-export type AbilityId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
+export type MoveId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
 
-// Who this ability can target
+// Who this move can target
 export type TargetFilter =
   | "enemy-piece" // any enemy piece (not stone)
   | "enemy-or-stone" // enemy piece OR stone
@@ -24,33 +24,33 @@ export type TargetFilter =
   | "any-piece" // any piece (not self)
   | "stone"; // only stones
 
-// What happens when the ability resolves
-export type AbilityEffect =
+// What happens when the move resolves
+export type MoveEffect =
   | "kill" // remove target piece (respects guard)
   | "damage-stone" // deal 1 HP to stone
   | "kill-or-damage-stone" // kill piece or damage stone, depending on target
-  | "lock" // prevent target from moving next turn
+  | "lock" // prevent target from walking next turn
   | "swap" // swap two pieces (needs to2)
   | "rally" // pull ally 1 step toward caster
   | "teleport-kill"; // caster teleports to target hex and kills them
 
-export interface AbilityDef {
-  id: AbilityId;
+export interface MoveDef {
+  id: MoveId;
   cost: number;
   range: number;
   requiresLos: boolean;
   overlay: OverlayKind;
   targetFilter: TargetFilter;
-  effect: AbilityEffect;
+  effect: MoveEffect;
 }
 
 export interface PieceDef {
   type: PieceType;
   role: PieceRole;
-  moveRange: number;
-  moveCost: number;
-  moveMotion: MoveMotion;
-  abilities: AbilityDef[];
+  walkRange: number;
+  walkCost: number;
+  walkMotion: WalkMotion;
+  moves: MoveDef[];
   armyCost: number;
   emoji: string;
   name: string;
@@ -70,10 +70,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   king: {
     type: "king",
     role: "king",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "melee",
         cost: 1,
@@ -94,16 +94,16 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
       },
     ],
     armyCost: 0,
-    emoji: "👑",
+    emoji: "🤴🏻",
     name: "King",
   },
   witch: {
     type: "witch",
     role: "unit",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "melee",
         cost: 1,
@@ -130,10 +130,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   jailer: {
     type: "jailer",
     role: "unit",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "melee",
         cost: 1,
@@ -160,10 +160,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   assassin: {
     type: "assassin",
     role: "unit",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "melee",
         cost: 1,
@@ -190,10 +190,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   soldier: {
     type: "soldier",
     role: "unit",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "melee",
         cost: 1,
@@ -211,10 +211,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   archer: {
     type: "archer",
     role: "unit",
-    moveRange: 1,
-    moveCost: 1,
-    moveMotion: "free",
-    abilities: [
+    walkRange: 1,
+    walkCost: 1,
+    walkMotion: "free",
+    moves: [
       {
         id: "shoot",
         cost: 2,

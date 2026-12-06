@@ -2,7 +2,7 @@ import { hex, distance } from "../engine/hex";
 import type { Hex } from "../engine/hex";
 import type { PlayerId } from "../engine/pieces";
 import type { GameState } from "../engine/state";
-import { getLegalMoves, applyAction, endTurn, CENTER_HEX } from "../engine/game";
+import { getLegalMoves, applyAction, endTurn, CROWN } from "../engine/game";
 import type { Action, LegalMove } from "../engine/game";
 
 export type Difficulty = "easy" | "medium" | "hard";
@@ -36,13 +36,13 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
 
   // Crown proximity: reward own king being close to center
   if (myKingHex) {
-    const distToCenter = distance(myKingHex, CENTER_HEX);
+    const distToCenter = distance(myKingHex, CROWN);
     score += CROWN_PROXIMITY * (4 - distToCenter);
   }
 
   // Penalize enemy king being close to center
   if (enemyKingHex) {
-    const enemyDistToCenter = distance(enemyKingHex, CENTER_HEX);
+    const enemyDistToCenter = distance(enemyKingHex, CROWN);
     score -= CROWN_PROXIMITY * (4 - enemyDistToCenter);
   }
 
@@ -84,10 +84,10 @@ function orderedMoves(state: GameState): LegalMove[] {
     const [q, r] = k.split(",").map(Number);
     moves.push(...getLegalMoves(state, { q, r }));
   }
-  // Sort: attacks first (regicide threats), then moves toward center, then rest
+  // Sort: attacks first (regicide threats), then walks toward center, then rest
   moves.sort((a, b) => {
-    const aScore = a.overlay === "attack" ? 0 : a.kind === "move" ? 1 : 2;
-    const bScore = b.overlay === "attack" ? 0 : b.kind === "move" ? 1 : 2;
+    const aScore = a.overlay === "attack" ? 0 : a.kind === "walk" ? 1 : 2;
+    const bScore = b.overlay === "attack" ? 0 : b.kind === "walk" ? 1 : 2;
     return aScore - bScore;
   });
   return moves;
@@ -116,7 +116,7 @@ function minimax(
         kind: move.kind,
         from: move.from,
         to: move.to,
-        abilityId: move.abilityId,
+        moveId: move.moveId,
       });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, true);
       best = Math.max(best, score);
@@ -134,7 +134,7 @@ function minimax(
         kind: move.kind,
         from: move.from,
         to: move.to,
-        abilityId: move.abilityId,
+        moveId: move.moveId,
       });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, false);
       best = Math.min(best, score);
@@ -157,7 +157,7 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
       kind: move.kind,
       from: move.from,
       to: move.to,
-      abilityId: move.abilityId,
+      moveId: move.moveId,
     });
     const score = minimax(next, aiPlayer, depth - 1, -Infinity, Infinity, true);
     if (score > bestScore) {
@@ -171,6 +171,6 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
     kind: bestMove.kind,
     from: bestMove.from,
     to: bestMove.to,
-    abilityId: bestMove.abilityId,
+    moveId: bestMove.moveId,
   };
 }

@@ -13,7 +13,7 @@ function gain(ac: AudioContext, value: number): GainNode {
   return g;
 }
 
-export function playMove() {
+export function playWalk() {
   const ac = getCtx();
   const g = gain(ac, 0.18);
   const osc = ac.createOscillator();

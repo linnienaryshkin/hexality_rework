@@ -4,11 +4,10 @@ import { Piece, PlayerId } from "./pieces";
 
 export interface GameState {
   board: Map<string, Piece>;
-  stones: Map<string, number>;
-  swamps: Set<string>;
+  stones: Set<string>;
   mana: [number, number];
   maxMana: [number, number];
-  usedThisTurn: Map<string, number>;
+  exhaustion: Map<string, number>;
   guardedUntilTurn: Map<string, number>;
   lockedUntilTurn: Map<string, number>;
   inspiredThisTurn: Set<string>;
@@ -16,6 +15,9 @@ export interface GameState {
   turn: number;
   currentPlayer: PlayerId;
   winner: PlayerId | null;
+  manaPickup: string | null;
+  manaPickupCooldown: number;
+  manaPickupDrought: number;
 }
 
 export function placePiece(state: GameState, h: Hex, piece: Piece): GameState {
@@ -40,33 +42,25 @@ export function spendMana(state: GameState, amount: number): GameState {
   return { ...state, mana };
 }
 
-// Keys are "${pieceId}:${abilityId}" or "${pieceId}:move"
-export function recordUse(state: GameState, pieceId: string, action: string): GameState {
-  const usedThisTurn = new Map(state.usedThisTurn);
-  const k = `${pieceId}:${action}`;
-  usedThisTurn.set(k, (usedThisTurn.get(k) ?? 0) + 1);
-  return { ...state, usedThisTurn };
+// Keys are "${pieceId}:${actionId}" e.g. "${pieceId}:walk" or "${pieceId}:melee"
+export function recordExhaustion(state: GameState, pieceId: string, moveId: string): GameState {
+  const exhaustion = new Map(state.exhaustion);
+  const k = `${pieceId}:${moveId}`;
+  exhaustion.set(k, (exhaustion.get(k) ?? 0) + 1);
+  return { ...state, exhaustion };
 }
 
-export function useCount(state: GameState, pieceId: string, action: string): number {
-  return state.usedThisTurn.get(`${pieceId}:${action}`) ?? 0;
+export function exhaustFor(state: GameState, pieceId: string, moveId: string): number {
+  return state.exhaustion.get(`${pieceId}:${moveId}`) ?? 0;
 }
 
-export function setStoneHp(state: GameState, h: Hex, hp: number): GameState {
-  const stones = new Map(state.stones);
-  if (hp <= 0) {
-    stones.delete(key(h));
-  } else {
-    stones.set(key(h), hp);
+export function exhaustCount(state: GameState, pieceId: string): number {
+  let total = 0;
+  const prefix = pieceId + ":";
+  for (const [k, v] of state.exhaustion) {
+    if (k.startsWith(prefix)) total += v;
   }
-  return { ...state, stones };
-}
-
-export function damageStone(state: GameState, h: Hex): GameState {
-  const k = key(h);
-  const hp = state.stones.get(k);
-  if (hp === undefined) return state;
-  return setStoneHp(state, h, hp - 1);
+  return total;
 }
 
 export function guardPiece(state: GameState, pieceId: string, untilTurn: number): GameState {

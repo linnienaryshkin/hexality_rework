@@ -15,7 +15,7 @@
     - [Hex Types](#hex-types)
     - [Turn Clock](#turn-clock)
   - [Pieces](#pieces)
-    - [King](#king)
+    - [King 🤴🏻](#king-)
     - [Unit Pool](#unit-pool)
       - [Heroes](#heroes)
         - [🧙 Witch — army cost 3](#-witch--army-cost-3)
@@ -39,19 +39,17 @@
 | **Hex** | A single cell on the board. All positions and ranges are measured in hex steps. |
 | **Board** | A radius-4 hexagonal grid (61 hexes total). |
 | **Piece** | Any unit on the board — king, hero, or pawn. |
-| **King** | The royal piece. Losing it ends the game (Regicide). The only piece that can occupy the center hex. |
+| **King** | The royal piece. Losing it ends the game (Regicide). The only piece that can occupy the Crown hex. |
 | **Hero** | A named, unique unit. At most one of each hero type per army. |
 | **Pawn** | A generic unit. Multiple copies of the same type are allowed in an army. |
 | **Army** | One player's full force: king + heroes + pawns. Generated automatically before each game within a shared budget. |
 | **Army cost** | The budget value of a piece, used when assembling armies. |
-| **Mana** | The resource spent to move and use abilities. Refills fully each turn; unused mana is lost. |
-| **Escalating cost** | Reusing the same piece in one turn multiplies its cost: base × (times used + 1). |
-| **Ability** | A hex-targeted action a piece can perform, beyond basic movement. Each costs energy. |
-| **Range** | Maximum hex distance for an ability target, measured in straight hex steps. |
-| **Line of sight (LoS)** | A clear path between two hexes, unobstructed by pieces or stones. Required by some abilities. |
-| **Move** | Relocate a piece to a reachable empty hex within its move range. Always available unless locked. |
-| **Turn** | One player's full action window, ending when they run out of energy or manually end their turn. |
-| **Crown** | Win condition: move your king onto the center hex. |
+| **Mana** | The resource spent on moves. Refills fully each turn; unused mana is lost. |
+| **Walk** | A logistics move: relocate a piece to a reachable empty hex within its walk range. Always available unless locked. One of several possible move types (others may be added in future). |
+| **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
+| **Move** | Any mana-spending act by a piece — walk or any action (melee, shoot, etc.). All moves exhaust the piece equally. |
+| **Exhaust** | Each move a piece makes in one turn raises its next cost: base × (total moves made + 1). |
+| **Crown** | Win condition: walk your king onto the Crown hex 👑 (center of the board). |
 | **Regicide** | Win condition: kill the enemy king. |
 
 ## Core Vision
@@ -76,14 +74,14 @@
 
 Select piece -> tap target hex -> spend mana -> repeat until out of mana or end turn -> opponent's turn.
 
-All actions are hex-targeted. Green overlay = move destinations, ability color overlay = ability targets. No sub-menus.
+All moves are hex-targeted. Green overlay = walk destinations, colored overlay = other move targets. No sub-menus.
 
 ### Win Conditions
 
-- **Crown**: move your king onto the center hex — instant win.
+- **Crown**: walk your king onto the Crown hex 👑 (center of the board) — instant win.
 - **Regicide**: kill the enemy king.
 
-The center hex cannot be occupied by any non-king piece. Only a king stepping onto it triggers the crown victory.
+The Crown hex cannot be occupied by any non-king piece. Only a king walking onto it triggers the Crown victory.
 
 These two conditions create a tension triangle:
 
@@ -95,7 +93,7 @@ These two conditions create a tension triangle:
 
 - Each player starts at 1 max mana, gains +1 per turn (cap 6).
 - Mana fully refills on your turn start; unspent mana does not carry over.
-- Reusing the same piece in one turn escalates: cost = base x (timesUsed + 1).
+- Reusing a piece exhausts it: `base × (total moves made this turn + 1)`. All moves share one exhaust counter — making any move raises the cost of the next one.
 
 ### Army Assembly
 
@@ -109,10 +107,12 @@ These two conditions create a tension triangle:
 
 ### Hex Types
 
-- **Stones**: impassable hexes. Block movement and line of sight.
-- **Swamps**: passable but cost 2 move steps to enter.
-- Both placed symmetrically at game start.
-- **All stones have 2 HP** — any piece with an attack ability can target a stone. Two hits destroy it, opening a new path. Applies to starting stones and Sapper-placed stones equally.
+All special hexes are placed symmetrically at game start.
+
+- **Stones** 🪨: impassable. Block walking and line of sight. Indestructible — cannot be targeted by any move.
+- **Crown hex** 👑: the center hex. Only the king can walk onto it; doing so wins the game instantly.
+- **ManaPickup** 🔷: appears on a random empty non-special hex. At most one on the board at a time. After being collected, a 3-turn cooldown begins; each subsequent turn without one on the map increases spawn probability (base 25%, +25% per drought turn). Walking onto it grants the collecting player +3 mana immediately.
+- **Trampoline** ☄️ + landing: two symmetric trampolines, each with its own fixed landing hex at least 3 hexes away. Walking onto a trampoline immediately moves the piece to its landing hex; any piece already there is destroyed (regardless of owner). The landing hex is coloured to signal where the piece will land.
 
 ### Turn Clock
 
@@ -120,19 +120,15 @@ These two conditions create a tension triangle:
 
 ## Pieces
 
-Every piece has: **Move** (always available) + one or more **Abilities** (each hex-targeted, each costs mana). One piece per type per player — losing it means losing that capability permanently.
-
-Each row in the tables below is one distinct action. `Move` rows show range and mana cost of moving. Ability rows show range and mana cost of that ability.
-
-### King
+### King 🤴🏻
 
 King starts on your side. Losing your king = losing the game.
 
-| Action  | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
-| Move    | 1     | 1    | Relocate to any adjacent empty hex. |
-| Rally   | 2     | 2    | Pull target ally 1 hex toward king. |
-| Melee   | 1     | 1    | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. Walking onto the Crown hex 👑 wins the game. |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. |
+| Melee | 1 | 1 | Kill an adjacent enemy. |
 
 ### Unit Pool
 
@@ -142,48 +138,49 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 
 ##### 🧙 Witch — army cost 3
 
-| Action | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Move   | 1     | 1    | Relocate to any adjacent empty hex. |
-| Swap   | 3     | 3    | Swap positions of any two pieces within range 3. |
-| Melee  | 1     | 1    | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
+| Swap | 3 | 3 | Swap positions of any two pieces within range 3. |
+| Melee | 1 | 1 | Kill an adjacent enemy. |
 
 ##### 👮 Jailer — army cost 2
 
-| Action | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Move   | 1    | 1    | Relocate to any adjacent empty hex. |
-| Lock   | 2     | 2    | Target enemy cannot move next turn (can still use abilities). |
-| Melee  | 1     | 1    | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
+| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other moves). |
+| Melee | 1 | 1 | Kill an adjacent enemy. |
 
 ##### 🥷 Assassin — army cost 3
 
-| Action | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Move   | 1     | 1    | Relocate to any adjacent empty hex. |
-| Strike | 3     | 3    | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). |
-| Melee  | 1     | 1    | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
+| Strike | 3 | 3 | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). |
+| Melee | 1 | 1 | Kill an adjacent enemy. |
 
 #### Pawns
 
 ##### ⚔️ Soldier — army cost 1
 
-| Action | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Move   | 1     | 1    | Relocate to any adjacent empty hex. |
-| Melee  | 1     | 1    | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
+| Melee | 1 | 1 | Kill an adjacent enemy. |
 
 ##### 🏹 Archer — army cost 2
 
-| Action | Range | Cost | Description |
+| Move | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Move   | 1     | 1    | Relocate to any adjacent empty hex. |
-| Shoot  | 2     | 2    | Kill target at range 2. Requires line of sight (blocked by pieces/stones). Can also target stones (deals 1 HP damage). |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
+| Shoot | 2 | 2 | Kill target at range 2. Requires line of sight (blocked by pieces/stones). |
 
 ### Piece Rules
 
-- All pieces die in one hit (except stones which take 2 hits).
-- Center hex: only the king can occupy it (instant crown win).
+- All pieces die in one hit.
+- Crown hex 👑: only the king can walk onto it (instant Crown win).
+- Trampoline kill counts as a regular death — triggers regicide/annihilation check.
 
 ## Game World, Story, & Levels
 
@@ -202,7 +199,7 @@ Currently purely cosmetic — same draft pool, same rules for both sides.
 
 ### Level Progression
 
-Single fixed map (radius-4 hex board with starting stones and swamps). No level progression.
+Single fixed map (radius-4 hex board with stones, trampolines, and a ManaPickup spawn system). No level progression.
 
 <!-- TODO: Consider:
 - Multiple maps with different stone/swamp layouts
@@ -220,9 +217,9 @@ Single fixed map (radius-4 hex board with starting stones and swamps). No level 
 - [ ] Tutorial or rules explanation in-game
 - [ ] Accessibility (keyboard navigation, screen reader support)
 - [ ] Save/load game state
-- [ ] Sound design for new pieces/abilities
+- [ ] Sound design for new pieces/moves
 - [ ] Balance testing with full army pool
 - [ ] Can king be guarded by Shield? (decide)
 - [ ] Exact army budget math (total budget, piece costs)
-- [ ] Visual indicators for: guard status, lock status, stone HP
-- [ ] Sapper stone placement — can you wall in a king completely? (probably needs a rule against it)
+- [ ] Visual indicators for: guard status, lock status
+- [ ] Trampoline balance — landing hex placement, interaction with king (crown win via trampoline?)

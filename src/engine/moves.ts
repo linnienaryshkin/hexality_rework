@@ -10,15 +10,15 @@ import {
   DIRECTIONS,
   range as hexRange,
 } from "./hex";
-import { AbilityDef, AbilityId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
+import { MoveDef, MoveId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
 import {
   GameState,
   pieceAt,
   placePiece,
   removePiece,
-  damageStone,
   lockPiece,
   isGuarded,
+  exhaustCount,
 } from "./state";
 import type { LegalMove, Action } from "./game";
 
@@ -96,14 +96,12 @@ function isOnBoard(h: Hex): boolean {
 
 function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFilter): boolean {
   const occupant = pieceAt(state, to);
-  const isStone = state.stones.has(key(to));
-
   switch (filter) {
     case "enemy-piece":
       return !!occupant && occupant.owner !== piece.owner;
 
-    case "enemy-or-stone":
-      return (!!occupant && occupant.owner !== piece.owner) || isStone;
+    case "enemy-or-stone": // stones are indestructible; treat same as enemy-piece
+      return !!occupant && occupant.owner !== piece.owner;
 
     case "ally-piece":
       return !!occupant && occupant.owner === piece.owner && occupant.id !== piece.id;
@@ -112,31 +110,31 @@ function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFi
       return !!occupant && occupant.id !== piece.id;
 
     case "stone":
-      return isStone;
+      return false;
   }
 }
 
-export function getAbilityTargets(
+export function getMoveTargets(
   state: GameState,
   from: Hex,
   piece: Piece,
-  ability: AbilityDef,
+  moveDef: MoveDef,
   usedCount: number
 ): LegalMove[] {
-  const cost = ability.cost * (usedCount + 1);
+  const cost = moveDef.cost * (usedCount + 1);
   if (cost > state.mana[state.currentPlayer]) return [];
 
   // rally needs special pre-check: target must have a valid pull destination
-  const isRally = ability.effect === "rally";
+  const isRally = moveDef.effect === "rally";
 
-  const candidates = ability.range === 1 ? neighbors(from) : hexRange(from, ability.range);
+  const candidates = moveDef.range === 1 ? neighbors(from) : hexRange(from, moveDef.range);
   const moves: LegalMove[] = [];
 
   for (const to of candidates) {
     if (equals(to, from)) continue;
     if (!isOnBoard(to)) continue;
-    if (ability.requiresLos && !hasLineOfSight(state, from, to)) continue;
-    if (!matchesFilter(state, to, piece, ability.targetFilter)) continue;
+    if (moveDef.requiresLos && !hasLineOfSight(state, from, to)) continue;
+    if (!matchesFilter(state, to, piece, moveDef.targetFilter)) continue;
 
     if (isRally) {
       const pullHex = hexToward(to, from);
@@ -150,12 +148,12 @@ export function getAbilityTargets(
     }
 
     moves.push({
-      kind: "ability",
+      kind: "named",
       from,
       to,
       cost,
-      abilityId: ability.id,
-      overlay: ability.overlay,
+      moveId: moveDef.id,
+      overlay: moveDef.overlay,
     });
   }
 
@@ -164,13 +162,13 @@ export function getAbilityTargets(
 
 // --- Data-driven resolution ---
 
-export function resolveAbility(state: GameState, action: Action, piece: Piece): GameState {
-  const abilityDef = PIECE_DEFS[piece.type].abilities.find((a) => a.id === action.abilityId);
-  if (!abilityDef) return state;
+export function resolveMove(state: GameState, action: Action, piece: Piece): GameState {
+  const moveDef = PIECE_DEFS[piece.type].moves.find((a) => a.id === action.moveId);
+  if (!moveDef) return state;
 
   const to = action.to;
 
-  switch (abilityDef.effect) {
+  switch (moveDef.effect) {
     case "kill": {
       const target = pieceAt(state, to);
       if (!target) return state;
@@ -183,10 +181,9 @@ export function resolveAbility(state: GameState, action: Action, piece: Piece): 
     }
 
     case "damage-stone":
-      return damageStone(state, to);
+      return state;
 
     case "kill-or-damage-stone": {
-      if (state.stones.has(key(to))) return damageStone(state, to);
       const target = pieceAt(state, to);
       if (!target) return state;
       if (isGuarded(state, target.id)) {
@@ -248,40 +245,33 @@ export function resolveAbility(state: GameState, action: Action, piece: Piece): 
   }
 }
 
-// --- Legacy-compat exports (used by game.ts) ---
+export type MoveTargetFn = (state: GameState, from: Hex, piece: Piece) => LegalMove[];
 
-export type AbilityTargetFn = (state: GameState, from: Hex, piece: Piece) => LegalMove[];
-
-export const ABILITY_TARGETS: Record<AbilityId, AbilityTargetFn> = {
-  rally: (state, from, piece) => getAbilityTargetsById(state, from, piece, "rally"),
-  melee: (state, from, piece) => getAbilityTargetsById(state, from, piece, "melee"),
-  swap: (state, from, piece) => getAbilityTargetsById(state, from, piece, "swap"),
-  lock: (state, from, piece) => getAbilityTargetsById(state, from, piece, "lock"),
-  strike: (state, from, piece) => getAbilityTargetsById(state, from, piece, "strike"),
-  shoot: (state, from, piece) => getAbilityTargetsById(state, from, piece, "shoot"),
+export const MOVE_TARGETS: Record<MoveId, MoveTargetFn> = {
+  rally: (state, from, piece) => getMoveTargetsById(state, from, piece, "rally"),
+  melee: (state, from, piece) => getMoveTargetsById(state, from, piece, "melee"),
+  swap: (state, from, piece) => getMoveTargetsById(state, from, piece, "swap"),
+  lock: (state, from, piece) => getMoveTargetsById(state, from, piece, "lock"),
+  strike: (state, from, piece) => getMoveTargetsById(state, from, piece, "strike"),
+  shoot: (state, from, piece) => getMoveTargetsById(state, from, piece, "shoot"),
 };
 
-function getAbilityTargetsById(
-  state: GameState,
-  from: Hex,
-  piece: Piece,
-  id: AbilityId
-): LegalMove[] {
-  const def = PIECE_DEFS[piece.type].abilities.find((a) => a.id === id);
+function getMoveTargetsById(state: GameState, from: Hex, piece: Piece, id: MoveId): LegalMove[] {
+  const def = PIECE_DEFS[piece.type].moves.find((a) => a.id === id);
   if (!def) return [];
-  const used = state.usedThisTurn.get(`${piece.id}:${id}`) ?? 0;
-  return getAbilityTargets(state, from, piece, def, used);
+  const used = exhaustCount(state, piece.id);
+  return getMoveTargets(state, from, piece, def, used);
 }
 
-export type AbilityHandler = (state: GameState, action: Action, piece: Piece) => GameState;
+export type MoveHandler = (state: GameState, action: Action, piece: Piece) => GameState;
 
-export const ABILITY_HANDLERS: Record<AbilityId, AbilityHandler> = {
-  rally: resolveAbility,
-  melee: resolveAbility,
-  swap: resolveAbility,
-  lock: resolveAbility,
-  strike: resolveAbility,
-  shoot: resolveAbility,
+export const MOVE_HANDLERS: Record<MoveId, MoveHandler> = {
+  rally: resolveMove,
+  melee: resolveMove,
+  swap: resolveMove,
+  lock: resolveMove,
+  strike: resolveMove,
+  shoot: resolveMove,
 };
 
 // --- Helpers ---

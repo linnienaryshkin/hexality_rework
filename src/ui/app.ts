@@ -2,7 +2,7 @@ import {
   createInitialState,
   endTurn,
   applyAction,
-  actionCost,
+  exhaustCost,
   hasAnyLegalMove,
 } from "../engine/game";
 import type { Action } from "../engine/game";
@@ -11,7 +11,7 @@ import { PIECE_DEFS } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
-import { playMove, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
+import { playWalk, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
 
 const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
 const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
@@ -30,16 +30,16 @@ function describeAction(before: GameState, after: GameState, action: Action): st
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.kind === "move") {
+  if (action.kind === "walk") {
     if (after.winner === p) return `${who} ${pieceIcon} reached the center — Crown victory! 👑`;
-    return `${who} ${pieceIcon} moved`;
+    return `${who} ${pieceIcon} walked`;
   }
 
-  // Ability
+  // Named move
   if (after.winner === p) return `${who} ${pieceIcon} killed the enemy king — Regicide! ⚔️`;
 
-  const abilityName = action.abilityId ?? "ability";
-  return `${who} ${pieceIcon} used ${abilityName}`;
+  const moveName = action.moveId ?? "move";
+  return `${who} ${pieceIcon} used ${moveName}`;
 }
 
 function describeCompact(before: GameState, after: GameState, action: Action): string {
@@ -49,13 +49,13 @@ function describeCompact(before: GameState, after: GameState, action: Action): s
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.kind === "move") {
+  if (action.kind === "walk") {
     if (after.winner === p) return `${pieceIcon} crown! 👑`;
-    return `${pieceIcon} moved`;
+    return `${pieceIcon} walked`;
   }
 
   if (after.winner === p) return `${pieceIcon} regicide! ⚔️`;
-  return `${pieceIcon} ${action.abilityId ?? ""}`;
+  return `${pieceIcon} ${action.moveId ?? ""}`;
 }
 
 // Per-player AI flags and difficulty
@@ -191,20 +191,18 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
     if (gameState.winner !== null) {
       playWin();
       disarmOnAction();
-    } else if (lastAction.kind === "move") {
-      playMove();
+    } else if (lastAction.kind === "walk") {
+      playWalk();
       disarmOnAction();
-    } else if (lastAction.kind === "ability") {
-      // Determine sound based on the ability's overlay
+    } else if (lastAction.kind === "named") {
+      // Determine sound based on the move's overlay
       const fromPiece = prevState.board.get(`${lastAction.from!.q},${lastAction.from!.r}`);
       if (fromPiece) {
-        const abilityDef = PIECE_DEFS[fromPiece.type].abilities.find(
-          (a) => a.id === lastAction!.abilityId
-        );
-        if (abilityDef) {
-          if (abilityDef.overlay === "attack") playAttack();
-          else if (abilityDef.overlay === "support") playSupport();
-          else if (abilityDef.overlay === "hextype") playHexType();
+        const moveDef = PIECE_DEFS[fromPiece.type].moves.find((a) => a.id === lastAction!.moveId);
+        if (moveDef) {
+          if (moveDef.overlay === "attack") playAttack();
+          else if (moveDef.overlay === "support") playSupport();
+          else if (moveDef.overlay === "hextype") playHexType();
         }
       }
       disarmOnAction();
@@ -244,11 +242,15 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
   const p = gameState.currentPlayer;
   const piece = gameState.board.get(`${h.q},${h.r}`);
   if (!piece || piece.owner !== p) return null;
-  const used = gameState.usedThisTurn.get(piece.id) ?? 0;
+  let exhausted = 0;
+  const prefix = piece.id + ":";
+  for (const [k, v] of gameState.exhaustion) {
+    if (k.startsWith(prefix)) exhausted += v;
+  }
   const def = PIECE_DEFS[piece.type];
-  const moveCost = actionCost(def.moveCost, used);
-  const abilityCosts = def.abilities.map((a) => actionCost(a.cost, used));
-  return Math.min(moveCost, ...abilityCosts);
+  const walkCost = exhaustCost(def.walkCost, exhausted);
+  const namedMoveCosts = def.moves.map((a) => exhaustCost(a.cost, exhausted));
+  return Math.min(walkCost, ...namedMoveCosts);
 }
 
 function pendingCost(): number | null {

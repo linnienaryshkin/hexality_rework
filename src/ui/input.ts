@@ -65,19 +65,18 @@ function handleClick(
   // Swap second-target flow
   if (input.swapFirstTarget) {
     const swapMove = input.legalMoves.find(
-      (m) => m.abilityId === "swap" && equals(m.to, input.swapFirstTarget!)
+      (m) => m.moveId === "swap" && equals(m.to, input.swapFirstTarget!)
     );
     if (swapMove) {
-      // Second click: check that it's a valid second target (any piece within range 3 of witch, not the first target)
       const witchHex = swapMove.from;
       const firstTarget = input.swapFirstTarget;
       const secondPiece = game.board.get(key(h));
       if (secondPiece && !equals(h, firstTarget) && !equals(h, witchHex)) {
         const action: Action = {
-          kind: "ability",
+          kind: "named",
           from: witchHex,
           to: firstTarget,
-          abilityId: "swap",
+          moveId: "swap",
           to2: h,
         };
         const newGame = applyAction(game, action);
@@ -90,17 +89,16 @@ function handleClick(
         return;
       }
     }
-    // Cancel swap if clicked empty or same target
     onChange(game, { ...input, swapFirstTarget: null }, false);
     return;
   }
 
-  // If something is selected, check if click is a legal action
+  // If something is selected, check if click is a legal move
   if (input.selected) {
     const matchingMove = input.legalMoves.find((m) => equals(m.to, h));
     if (matchingMove) {
       // Swap ability: first click stores the target, waits for second
-      if (matchingMove.abilityId === "swap") {
+      if (matchingMove.moveId === "swap") {
         onChange(game, { ...input, swapFirstTarget: h }, false);
         return;
       }
@@ -109,7 +107,7 @@ function handleClick(
         kind: matchingMove.kind,
         from: matchingMove.from,
         to: matchingMove.to,
-        abilityId: matchingMove.abilityId,
+        moveId: matchingMove.moveId,
       };
       const newGame = applyAction(game, action);
       onChange(

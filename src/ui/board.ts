@@ -1,10 +1,18 @@
 import { Hex, toPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { boardHexes, LegalMove, CENTER_HEX } from "../engine/game";
+import {
+  boardHexes,
+  LegalMove,
+  CROWN,
+  TRAMPOLINE_PAIRS,
+  TRAMPOLINE_LANDING_KEYS,
+} from "../engine/game";
 import { PieceType, PlayerId, PIECE_DEFS } from "../engine/pieces";
 import { isGuarded, isLocked } from "../engine/state";
 
 const HEX_SIZE = 36;
+
+const TRAMPOLINE_SOURCE_KEYS = new Set(TRAMPOLINE_PAIRS.map(([src]) => key(src)));
 
 const COLORS = {
   hex: {
@@ -16,8 +24,10 @@ const COLORS = {
     legalSupport: "#0a2a4a",
     legalHexType: "#3a3010",
     stone: "#1a1a1a",
-    swamp: "#1a2e1a",
-    center: "#2e2000",
+    crown: "#2e2000",
+    manaPickup: "#0d1f2d",
+    trampoline: "#2a1a00",
+    trampolineLanding: "#1a1200",
   },
   stroke: {
     default: "#6b4c2a",
@@ -27,8 +37,10 @@ const COLORS = {
     legalSupport: "#42a5f5",
     legalHexType: "#c8a030",
     stone: "#444444",
-    swamp: "#2d5a2d",
-    center: "#f5c842",
+    crown: "#f5c842",
+    manaPickup: "#4a9af5",
+    trampoline: "#f5a030",
+    trampolineLanding: "#6a3808",
   },
   pieceStroke: {
     0: "#9c6fff",
@@ -101,32 +113,31 @@ export function renderBoard(
         t.setAttribute("font-size", String(HEX_SIZE * 0.7));
         t.setAttribute("pointer-events", "none");
         t.textContent = "🪨";
-        t.setAttribute("data-stone", "1");
         g.appendChild(t);
       }
 
-      // Swamp decoration
-      if (state.swamps.has(key(h))) {
+      // Crown marker
+      if (equals(h, CROWN)) {
         const t = createSVGEl("text");
         t.setAttribute("x", String(x + ox));
         t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
         t.setAttribute("text-anchor", "middle");
-        t.setAttribute("font-size", String(HEX_SIZE * 0.7));
+        t.setAttribute("font-size", String(HEX_SIZE * 0.85));
         t.setAttribute("pointer-events", "none");
-        t.textContent = "🌿";
+        t.setAttribute("opacity", "0.5");
+        t.textContent = "👑";
         g.appendChild(t);
       }
 
-      // Center hex crown marker
-      if (equals(h, CENTER_HEX)) {
+      // Trampoline launch decoration
+      if (TRAMPOLINE_SOURCE_KEYS.has(key(h))) {
         const t = createSVGEl("text");
         t.setAttribute("x", String(x + ox));
-        t.setAttribute("y", String(y + oy + HEX_SIZE * 0.25));
+        t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
         t.setAttribute("text-anchor", "middle");
-        t.setAttribute("font-size", String(HEX_SIZE * 0.5));
+        t.setAttribute("font-size", String(HEX_SIZE * 0.65));
         t.setAttribute("pointer-events", "none");
-        t.setAttribute("opacity", "0.4");
-        t.textContent = "♚";
+        t.textContent = "☄️";
         g.appendChild(t);
       }
 
@@ -134,14 +145,13 @@ export function renderBoard(
     }
   }
 
-  // Update stone decorations (stones can be created/destroyed)
+  // Update mana pickup decoration
   for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
     const hKey = g.getAttribute("data-hex")!;
-    const stoneEl = g.querySelector("[data-stone]") as SVGTextElement | null;
-    const hasStone = state.stones.has(hKey);
-    const stoneHp = state.stones.get(hKey);
+    const manaEl = g.querySelector("[data-mana-pickup]") as SVGTextElement | null;
+    const hasMana = state.manaPickup === hKey;
 
-    if (hasStone && !stoneEl) {
+    if (hasMana && !manaEl) {
       const [q, r] = hKey.split(",").map(Number);
       const { x, y } = toPixel({ q, r }, HEX_SIZE);
       const t = createSVGEl("text");
@@ -150,23 +160,16 @@ export function renderBoard(
       t.setAttribute("text-anchor", "middle");
       t.setAttribute("font-size", String(HEX_SIZE * 0.7));
       t.setAttribute("pointer-events", "none");
-      t.textContent = "🪨";
-      t.setAttribute("data-stone", "1");
+      t.setAttribute("data-mana-pickup", "1");
+      t.textContent = "🔷";
       g.appendChild(t);
-    } else if (!hasStone && stoneEl) {
-      stoneEl.remove();
-    }
-
-    // Damaged stone indicator
-    if (stoneEl && stoneHp === 1) {
-      stoneEl.setAttribute("opacity", "0.5");
-    } else if (stoneEl) {
-      stoneEl.removeAttribute("opacity");
+    } else if (!hasMana && manaEl) {
+      manaEl.remove();
     }
   }
 
-  const legalMoveKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "move").map((m) => key(m.to))
+  const legalWalkKeys = new Set(
+    opts.legalMoves.filter((m) => m.overlay === "walk").map((m) => key(m.to))
   );
   const legalAttackKeys = new Set(
     opts.legalMoves.filter((m) => m.overlay === "attack").map((m) => key(m.to))
@@ -185,10 +188,12 @@ export function renderBoard(
     const h = { q, r };
     const poly = g.children[0] as SVGPolygonElement;
     const isStone = state.stones.has(hKey);
-    const isSwamp = state.swamps.has(hKey);
-    const isCenter = equals(h, CENTER_HEX);
+    const isCrown = equals(h, CROWN);
+    const isManaPickup = state.manaPickup === hKey;
+    const isTrampoline = TRAMPOLINE_SOURCE_KEYS.has(hKey);
+    const isTrampolineLanding = TRAMPOLINE_LANDING_KEYS.has(hKey);
     const isSelected = !isStone && opts.selected !== null && equals(h, opts.selected);
-    const isLegalMove = !isStone && legalMoveKeys.has(hKey);
+    const isLegalWalk = !isStone && legalWalkKeys.has(hKey);
     const isLegalAttack = legalAttackKeys.has(hKey);
     const isLegalSupport = legalSupportKeys.has(hKey);
     const isLegalHexType = legalHexTypeKeys.has(hKey);
@@ -196,21 +201,29 @@ export function renderBoard(
 
     let fill = isStone
       ? COLORS.hex.stone
-      : isSwamp
-        ? COLORS.hex.swamp
-        : isCenter
-          ? COLORS.hex.center
-          : COLORS.hex.default;
+      : isCrown
+        ? COLORS.hex.crown
+        : isManaPickup
+          ? COLORS.hex.manaPickup
+          : isTrampoline
+            ? COLORS.hex.trampoline
+            : isTrampolineLanding
+              ? COLORS.hex.trampolineLanding
+              : COLORS.hex.default;
     let stroke = isStone
       ? COLORS.stroke.stone
-      : isSwamp
-        ? COLORS.stroke.swamp
-        : isCenter
-          ? COLORS.stroke.center
-          : COLORS.stroke.default;
-    let strokeWidth = isCenter ? "2" : "1";
+      : isCrown
+        ? COLORS.stroke.crown
+        : isManaPickup
+          ? COLORS.stroke.manaPickup
+          : isTrampoline
+            ? COLORS.stroke.trampoline
+            : isTrampolineLanding
+              ? COLORS.stroke.trampolineLanding
+              : COLORS.stroke.default;
+    let strokeWidth = isCrown ? "2" : "1";
 
-    if (isLegalMove) {
+    if (isLegalWalk) {
       fill = COLORS.hex.legalMove;
       stroke = COLORS.stroke.legalMove;
       strokeWidth = "2";
@@ -254,7 +267,10 @@ export function renderBoard(
     const cy = y + oy;
     seenIds.add(piece.id);
 
-    const timesUsed = state.usedThisTurn.get(piece.id) ?? 0;
+    let timesUsed = 0;
+    for (const [k, v] of state.exhaustion) {
+      if (k.startsWith(piece.id + ":")) timesUsed += v;
+    }
 
     if (pieceEls.has(piece.id)) {
       const g = pieceEls.get(piece.id)!;
@@ -290,7 +306,7 @@ export function renderBoard(
   ghostLayer!.innerHTML = "";
   if (opts.selected && opts.hoveredHex) {
     const hovKey = key(opts.hoveredHex);
-    const isLegalMoveDest = legalMoveKeys.has(hovKey);
+    const isLegalMoveDest = legalWalkKeys.has(hovKey);
     const selectedPiece = state.board.get(key(opts.selected));
     if (isLegalMoveDest && selectedPiece) {
       const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
