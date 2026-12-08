@@ -8,7 +8,7 @@ import {
   TRAMPOLINE_LANDING_KEYS,
 } from "../engine/game";
 import { PieceType, PlayerId, PIECE_DEFS, ACTION_LABELS } from "../engine/pieces";
-import { isGuarded, isLocked } from "../engine/state";
+import { isLocked } from "../engine/state";
 import { previewAction } from "./input";
 
 const HEX_SIZE = 36;
@@ -361,7 +361,7 @@ export function renderBoard(
 }
 
 function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElement {
-  const label = `${ACTION_LABELS[action.actionId ?? "walk"]} · ${action.cost}`;
+  const label = `${ACTION_LABELS[action.actionId]} · ${action.cost}`;
   const g = createSVGEl("g");
   const w = label.length * 6 + 12;
   const h = 16;
@@ -397,10 +397,9 @@ function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElem
 
 function updateStatusBadge(g: SVGGElement, state: GameState, piece: { id: string }) {
   let badge = g.querySelector("[data-status]") as SVGTextElement | null;
-  const guarded = isGuarded(state, piece.id);
   const locked = isLocked(state, piece.id);
 
-  if (!guarded && !locked) {
+  if (!locked) {
     badge?.remove();
     return;
   }
@@ -415,10 +414,7 @@ function updateStatusBadge(g: SVGGElement, state: GameState, piece: { id: string
     g.appendChild(badge);
   }
 
-  let text = "";
-  if (guarded) text += "🛡";
-  if (locked) text += "🔒";
-  badge.textContent = text;
+  badge.textContent = "🔒";
 }
 
 // --- Exhaustion badge ---

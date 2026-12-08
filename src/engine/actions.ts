@@ -17,8 +17,8 @@ import {
   placePiece,
   removePiece,
   lockPiece,
-  isGuarded,
   exhaustCount,
+  isLocked,
 } from "./state";
 import type { LegalAction, Action } from "./game";
 
@@ -52,44 +52,39 @@ function hexRound(q: number, r: number): Hex {
   return hex(rq, rr);
 }
 
-// --- Straight Line Reachable (Chariot) ---
-
-export function straightLineReachable(
-  state: GameState,
-  from: Hex,
-  maxSteps: number,
-  piece: Piece
-): { destinations: Hex[]; ramTargets: { landHex: Hex; enemyHex: Hex }[] } {
-  const destinations: Hex[] = [];
-  const ramTargets: { landHex: Hex; enemyHex: Hex }[] = [];
-  const CENTER = hex(0, 0);
-
-  for (const dir of DIRECTIONS) {
-    for (let step = 1; step <= maxSteps; step++) {
-      const target = hex(from.q + dir.q * step, from.r + dir.r * step);
-
-      if (!isOnBoard(target)) break;
-      if (state.stones.has(key(target))) break;
-      if (equals(target, CENTER) && piece.role !== "king") break;
-
-      const occupant = pieceAt(state, target);
-      if (occupant) {
-        if (occupant.owner === piece.owner) break;
-        const landHex = hex(from.q + dir.q * (step - 1), from.r + dir.r * (step - 1));
-        if (!equals(landHex, from)) {
-          ramTargets.push({ landHex, enemyHex: target });
-        }
-        break;
-      }
-
-      destinations.push(target);
-    }
-  }
-  return { destinations, ramTargets };
-}
-
 function isOnBoard(h: Hex): boolean {
   return Math.abs(h.q) <= 4 && Math.abs(h.r) <= 4 && Math.abs(h.q + h.r) <= 4;
+}
+
+// --- Walk reachability (BFS around obstacles) ---
+
+export function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
+  const cost = new Map<string, number>();
+  cost.set(key(from), 0);
+  const queue: [number, Hex][] = [[0, from]];
+  const result: Hex[] = [];
+
+  while (queue.length > 0) {
+    queue.sort((a, b) => a[0] - b[0]);
+    const [c, current] = queue.shift()!;
+
+    for (const n of neighbors(current)) {
+      if (!isOnBoard(n)) continue;
+      if (state.stones.has(key(n))) continue;
+      // Crown hex blocks non-kings
+      if (equals(n, hex(0, 0)) && piece.role !== "king") continue;
+      const nKey = key(n);
+      const newCost = c + 1;
+      if (newCost > maxSteps) continue;
+      if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
+      if (state.board.has(nKey)) continue;
+      cost.set(nKey, newCost);
+      result.push(n);
+      queue.push([newCost, n]);
+    }
+  }
+
+  return result;
 }
 
 // --- Data-driven target generation ---
@@ -100,18 +95,35 @@ function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFi
     case "enemy-piece":
       return !!occupant && occupant.owner !== piece.owner;
 
-    case "enemy-or-stone": // stones are indestructible; treat same as enemy-piece
-      return !!occupant && occupant.owner !== piece.owner;
-
     case "ally-piece":
       return !!occupant && occupant.owner === piece.owner && occupant.id !== piece.id;
 
     case "any-piece":
       return !!occupant && occupant.id !== piece.id;
 
-    case "stone":
-      return false;
+    case "empty-hex": // walk reachability is computed by walkTargets, not per-hex filtering
+      return !occupant;
   }
+}
+
+function walkTargets(
+  state: GameState,
+  from: Hex,
+  piece: Piece,
+  actionDef: ActionDef,
+  cost: number
+): LegalAction[] {
+  if (isLocked(state, piece.id)) return [];
+
+  const destinations = bfsReachable(state, from, actionDef.range, piece);
+
+  return destinations.map((to) => ({
+    from,
+    to,
+    cost,
+    actionId: actionDef.id,
+    overlay: actionDef.overlay,
+  }));
 }
 
 export function getActionTargets(
@@ -123,6 +135,8 @@ export function getActionTargets(
 ): LegalAction[] {
   const cost = actionDef.cost * (usedCount + 1);
   if (cost > state.mana[state.currentPlayer]) return [];
+
+  if (actionDef.effect === "walk") return walkTargets(state, from, piece, actionDef, cost);
 
   // rally needs special pre-check: target must have a valid pull destination
   const isRally = actionDef.effect === "rally";
@@ -148,7 +162,6 @@ export function getActionTargets(
     }
 
     actions.push({
-      kind: "named",
       from,
       to,
       cost,
@@ -172,25 +185,6 @@ export function resolveAction(state: GameState, action: Action, piece: Piece): G
     case "kill": {
       const target = pieceAt(state, to);
       if (!target) return state;
-      if (isGuarded(state, target.id)) {
-        const guardedUntilTurn = new Map(state.guardedUntilTurn);
-        guardedUntilTurn.delete(target.id);
-        return { ...state, guardedUntilTurn };
-      }
-      return removePiece(state, to);
-    }
-
-    case "damage-stone":
-      return state;
-
-    case "kill-or-damage-stone": {
-      const target = pieceAt(state, to);
-      if (!target) return state;
-      if (isGuarded(state, target.id)) {
-        const guardedUntilTurn = new Map(state.guardedUntilTurn);
-        guardedUntilTurn.delete(target.id);
-        return { ...state, guardedUntilTurn };
-      }
       return removePiece(state, to);
     }
 
@@ -228,17 +222,15 @@ export function resolveAction(state: GameState, action: Action, piece: Piece): G
       return next;
     }
 
+    case "walk":
+      // Walk resolution needs board features (trampolines, pickups, crown) owned by game.ts
+      return state;
+
     case "teleport-kill": {
       const target = pieceAt(state, to);
       if (!target) return state;
       let next = removePiece(state, action.from!);
-      if (isGuarded(next, target.id)) {
-        const guardedUntilTurn = new Map(next.guardedUntilTurn);
-        guardedUntilTurn.delete(target.id);
-        next = { ...next, guardedUntilTurn };
-      } else {
-        next = removePiece(next, to);
-      }
+      next = removePiece(next, to);
       next = placePiece(next, to, piece);
       return next;
     }
@@ -254,6 +246,7 @@ export const ACTION_TARGETS: Record<ActionId, ActionTargetFn> = {
   lock: (state, from, piece) => getActionTargetsById(state, from, piece, "lock"),
   strike: (state, from, piece) => getActionTargetsById(state, from, piece, "strike"),
   shoot: (state, from, piece) => getActionTargetsById(state, from, piece, "shoot"),
+  walk: (state, from, piece) => getActionTargetsById(state, from, piece, "walk"),
 };
 
 function getActionTargetsById(
@@ -270,7 +263,8 @@ function getActionTargetsById(
 
 export type ActionHandler = (state: GameState, action: Action, piece: Piece) => GameState;
 
-export const ACTION_HANDLERS: Record<ActionId, ActionHandler> = {
+/** Handlers resolved entirely here. Walk is resolved in game.ts (it touches board features). */
+export const ACTION_HANDLERS: Record<Exclude<ActionId, "walk">, ActionHandler> = {
   rally: resolveAction,
   melee: resolveAction,
   swap: resolveAction,

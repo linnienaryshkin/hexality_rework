@@ -86,8 +86,8 @@ function orderedActions(state: GameState): LegalAction[] {
   }
   // Sort: attacks first (regicide threats), then walks toward center, then rest
   actions.sort((a, b) => {
-    const aScore = a.overlay === "attack" ? 0 : a.kind === "walk" ? 1 : 2;
-    const bScore = b.overlay === "attack" ? 0 : b.kind === "walk" ? 1 : 2;
+    const aScore = a.overlay === "attack" ? 0 : a.actionId === "walk" ? 1 : 2;
+    const bScore = b.overlay === "attack" ? 0 : b.actionId === "walk" ? 1 : 2;
     return aScore - bScore;
   });
   return actions;
@@ -113,7 +113,7 @@ function minimax(
     for (const action of actions) {
       if (alpha >= beta) break;
       const next = applyAction(state, {
-        kind: action.kind,
+        kind: "action",
         from: action.from,
         to: action.to,
         actionId: action.actionId,
@@ -131,7 +131,7 @@ function minimax(
     for (const action of actions) {
       if (alpha >= beta) break;
       const next = applyAction(state, {
-        kind: action.kind,
+        kind: "action",
         from: action.from,
         to: action.to,
         actionId: action.actionId,
@@ -154,7 +154,7 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
 
   for (const action of actions) {
     const next = applyAction(state, {
-      kind: action.kind,
+      kind: "action",
       from: action.from,
       to: action.to,
       actionId: action.actionId,
@@ -168,7 +168,7 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
 
   if (!bestAction) return { kind: "end-turn", to: hex(0, 0) };
   return {
-    kind: bestAction.kind,
+    kind: "action",
     from: bestAction.from,
     to: bestAction.to,
     actionId: bestAction.actionId,

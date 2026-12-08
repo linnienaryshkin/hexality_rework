@@ -30,12 +30,12 @@ function describeAction(before: GameState, after: GameState, action: Action): st
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.kind === "walk") {
+  if (action.actionId === "walk") {
     if (after.winner === p) return `${who} ${pieceIcon} reached the center — Crown victory! 👑`;
     return `${who} ${pieceIcon} walked`;
   }
 
-  // Named action
+  // Any other action
   if (after.winner === p) return `${who} ${pieceIcon} killed the enemy king — Regicide! ⚔️`;
 
   const actionName = action.actionId ?? "action";
@@ -49,7 +49,7 @@ function describeCompact(before: GameState, after: GameState, action: Action): s
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.kind === "walk") {
+  if (action.actionId === "walk") {
     if (after.winner === p) return `${pieceIcon} crown! 👑`;
     return `${pieceIcon} walked`;
   }
@@ -191,10 +191,7 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
     if (gameState.winner !== null) {
       playWin();
       disarmOnAction();
-    } else if (lastAction.kind === "walk") {
-      playWalk();
-      disarmOnAction();
-    } else if (lastAction.kind === "named") {
+    } else if (lastAction.kind === "action") {
       // Determine sound based on the action's overlay
       const fromPiece = prevState.board.get(`${lastAction.from!.q},${lastAction.from!.r}`);
       if (fromPiece) {
@@ -202,7 +199,8 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
           (a) => a.id === lastAction!.actionId
         );
         if (actionDef) {
-          if (actionDef.overlay === "attack") playAttack();
+          if (actionDef.overlay === "walk") playWalk();
+          else if (actionDef.overlay === "attack") playAttack();
           else if (actionDef.overlay === "support") playSupport();
           else if (actionDef.overlay === "hextype") playHexType();
         }
@@ -250,9 +248,7 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
     if (k.startsWith(prefix)) exhausted += v;
   }
   const def = PIECE_DEFS[piece.type];
-  const walkCost = exhaustCost(def.walkCost, exhausted);
-  const namedActionCosts = def.actions.map((a) => exhaustCost(a.cost, exhausted));
-  return Math.min(walkCost, ...namedActionCosts);
+  return Math.min(...def.actions.map((a) => exhaustCost(a.cost, exhausted)));
 }
 
 interface PendingCost {

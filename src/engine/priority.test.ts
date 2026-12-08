@@ -58,7 +58,7 @@ describe("action priority", () => {
       [0, 4, piece("king", 0, "0-king-0")],
     ]);
     const primary = getLegalActions(state, hex(0, 3));
-    expect(primary.every((a) => a.kind === "walk")).toBe(true);
+    expect(primary.every((a) => a.actionId === "walk")).toBe(true);
     expect(primary.length).toBeGreaterThan(0);
   });
 });

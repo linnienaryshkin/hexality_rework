@@ -134,7 +134,7 @@ King starts on your side. Losing your king = losing the game.
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Rally | 2 | 2 | Pull target ally 1 hex toward king. |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. Walking onto the Crown hex 👑 wins the game. |
 
 ### Unit Pool
@@ -148,7 +148,7 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Swap | 3 | 3 | Swap positions of any two pieces within range 3. |
+| Swap | 3 | 3 | Swap positions of any two pieces within range 3. Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 👮 Jailer — army cost 2
@@ -156,7 +156,7 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other actions). |
+| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other actions). Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 🥷 Assassin — army cost 3
@@ -164,7 +164,7 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Strike | 3 | 3 | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). |
+| Strike | 3 | 3 | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 #### Pawns
@@ -226,7 +226,5 @@ Single fixed map (radius-4 hex board with stones, trampolines, and a ManaPickup 
 - [ ] Save/load game state
 - [ ] Sound design for new pieces/actions
 - [ ] Balance testing with full army pool
-- [ ] Can king be guarded by Shield? (decide)
 - [ ] Exact army budget math (total budget, piece costs)
-- [ ] Visual indicators for: guard status, lock status
 - [ ] Trampoline balance — landing hex placement, interaction with king (crown win via trampoline?)

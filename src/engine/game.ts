@@ -1,4 +1,4 @@
-import { Hex, hex, equals, key, neighbors } from "./hex";
+import { Hex, hex, equals, key } from "./hex";
 import {
   Piece,
   PieceType,
@@ -18,13 +18,10 @@ import {
   spendMana,
   recordExhaustion,
   exhaustCount,
-  isLocked,
-  isInspired,
-  consumeInspiration,
 } from "./state";
-import { ACTION_TARGETS, ACTION_HANDLERS, straightLineReachable } from "./actions";
+import { ACTION_TARGETS, ACTION_HANDLERS } from "./actions";
 
-export type ActionKind = "walk" | "named" | "end-turn";
+export type ActionKind = "action" | "end-turn";
 
 export interface Action {
   kind: ActionKind;
@@ -35,11 +32,10 @@ export interface Action {
 }
 
 export interface LegalAction {
-  kind: "walk" | "named";
   from: Hex;
   to: Hex;
   cost: number;
-  actionId?: ActionId;
+  actionId: ActionId;
   overlay: "walk" | "attack" | "support" | "hextype";
 }
 
@@ -207,10 +203,7 @@ export function createInitialState(): GameState {
     mana: [1, 1],
     maxMana: [1, 1],
     exhaustion: new Map(),
-    guardedUntilTurn: new Map(),
     lockedUntilTurn: new Map(),
-    inspiredThisTurn: new Set(),
-    warDrumActive: new Set(),
     turn: 0,
     currentPlayer: 0,
     winner: null,
@@ -263,66 +256,11 @@ export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
     }
   };
 
-  for (const namedAction of def.actions) {
-    claim(ACTION_TARGETS[namedAction.id](state, from, piece));
+  for (const actionDef of def.actions) {
+    claim(ACTION_TARGETS[actionDef.id](state, from, piece));
   }
-  claim(walkActions(state, from, piece));
 
   return actions;
-}
-
-function walkActions(state: GameState, from: Hex, piece: Piece): LegalAction[] {
-  if (isLocked(state, piece.id)) return [];
-
-  const def = PIECE_DEFS[piece.type];
-  const walkCost = isInspired(state, piece.id)
-    ? 0
-    : exhaustCost(def.walkCost, exhaustCount(state, piece.id));
-  if (state.mana[state.currentPlayer] < walkCost) return [];
-
-  const walkRange = state.warDrumActive.has(piece.id) ? def.walkRange + 1 : def.walkRange;
-  const destinations =
-    def.walkMotion === "straight"
-      ? straightLineReachable(state, from, walkRange, piece).destinations
-      : bfsReachable(state, from, walkRange, piece);
-
-  return destinations.map((to) => ({
-    kind: "walk",
-    from,
-    to,
-    cost: walkCost,
-    overlay: "walk",
-  }));
-}
-
-function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
-  const cost = new Map<string, number>();
-  cost.set(key(from), 0);
-  const queue: [number, Hex][] = [[0, from]];
-  const result: Hex[] = [];
-
-  while (queue.length > 0) {
-    queue.sort((a, b) => a[0] - b[0]);
-    const [c, current] = queue.shift()!;
-
-    for (const n of neighbors(current)) {
-      if (!isOnBoard(n)) continue;
-      if (state.stones.has(key(n))) continue;
-      // CrownH blocks non-kings
-      if (equals(n, CROWN) && piece.role !== "king") continue;
-      const nKey = key(n);
-      const newCost = c + 1;
-      if (newCost > maxSteps) continue;
-      if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
-      const occupant = state.board.get(nKey);
-      if (occupant) continue;
-      cost.set(nKey, newCost);
-      result.push(n);
-      queue.push([newCost, n]);
-    }
-  }
-
-  return result;
 }
 
 // --- Apply action ---
@@ -334,62 +272,48 @@ export function applyAction(state: GameState, action: Action): GameState {
   const piece = pieceAt(state, from);
   if (!piece) return state;
 
-  const inspired = isInspired(state, piece.id);
-
-  if (action.kind === "walk") {
-    const exhausted = exhaustCount(state, piece.id);
-    const walkCost = inspired ? 0 : exhaustCost(PIECE_DEFS[piece.type].walkCost, exhausted);
-    if (state.mana[state.currentPlayer] < walkCost) return state;
-
-    let next = inspired ? consumeInspiration(state, piece.id) : state;
-    next = spendMana(next, walkCost);
-    next = recordExhaustion(next, piece.id, "walk");
-    next = removePiece(next, from);
-
-    // Trampoline: forced jump to landing hex, kills any occupant there
-    const trampolineDest = TRAMPOLINE_SOURCES.get(key(action.to));
-    if (trampolineDest) {
-      next = removePiece(next, trampolineDest);
-      next = placePiece(next, trampolineDest, piece);
-      next = checkRegicide(next);
-      return next;
-    }
-
-    next = placePiece(next, action.to, piece);
-
-    // ManaPickup: collect if landing on pickup hex
-    if (next.manaPickup === key(action.to)) {
-      const mana = [...next.mana] as [number, number];
-      mana[piece.owner] = Math.min(next.maxMana[piece.owner], mana[piece.owner] + 3);
-      next = { ...next, mana, manaPickup: null, manaPickupCooldown: 3, manaPickupDrought: 0 };
-    }
-
-    // Crown win: king reaches crown hex
-    if (piece.role === "king" && equals(action.to, CROWN)) {
-      next = { ...next, winner: piece.owner };
-    }
-
-    return next;
-  }
-
-  // Named action
   const actionId = action.actionId!;
   const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === actionId);
   if (!actionDef) return state;
 
-  const exhausted = exhaustCount(state, piece.id);
-  const namedActionCost = inspired ? 0 : exhaustCost(actionDef.cost, exhausted);
-  if (state.mana[state.currentPlayer] < namedActionCost) return state;
+  const cost = exhaustCost(actionDef.cost, exhaustCount(state, piece.id));
+  if (state.mana[state.currentPlayer] < cost) return state;
 
-  let next = inspired ? consumeInspiration(state, piece.id) : state;
-  next = spendMana(next, namedActionCost);
+  let next = spendMana(state, cost);
   next = recordExhaustion(next, piece.id, actionId);
 
-  // Resolve named action
-  next = ACTION_HANDLERS[actionId](next, action, piece);
+  next =
+    actionId === "walk"
+      ? resolveWalk(next, from, action.to, piece)
+      : ACTION_HANDLERS[actionId](next, action, piece);
 
   // Check regicide: if any king was killed
-  next = checkRegicide(next);
+  return checkRegicide(next);
+}
+
+function resolveWalk(state: GameState, from: Hex, to: Hex, piece: Piece): GameState {
+  let next = removePiece(state, from);
+
+  // Trampoline: forced jump to landing hex, kills any occupant there
+  const trampolineDest = TRAMPOLINE_SOURCES.get(key(to));
+  if (trampolineDest) {
+    next = removePiece(next, trampolineDest);
+    return placePiece(next, trampolineDest, piece);
+  }
+
+  next = placePiece(next, to, piece);
+
+  // ManaPickup: collect if landing on pickup hex
+  if (next.manaPickup === key(to)) {
+    const mana = [...next.mana] as [number, number];
+    mana[piece.owner] = Math.min(next.maxMana[piece.owner], mana[piece.owner] + 3);
+    next = { ...next, mana, manaPickup: null, manaPickupCooldown: 3, manaPickupDrought: 0 };
+  }
+
+  // Crown win: king reaches crown hex
+  if (piece.role === "king" && equals(to, CROWN)) {
+    next = { ...next, winner: piece.owner };
+  }
 
   return next;
 }
@@ -445,8 +369,6 @@ export function endTurn(state: GameState): GameState {
     mana,
     maxMana,
     exhaustion: new Map(),
-    inspiredThisTurn: new Set(),
-    warDrumActive: new Set(),
     manaPickup,
     manaPickupCooldown,
     manaPickupDrought,

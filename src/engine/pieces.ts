@@ -8,15 +8,14 @@ export type PawnType = "soldier" | "archer";
 export type UnitType = HeroType | PawnType;
 
 export type PieceRole = "king" | "unit";
-export type WalkMotion = "free" | "straight";
 export type OverlayKind = "walk" | "attack" | "support" | "hextype";
 
 export const HERO_TYPES: HeroType[] = ["witch", "jailer", "assassin"];
 export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
-export type ActionId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
+export type ActionId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot" | "walk";
 
-export const ACTION_LABELS: Record<ActionId | "walk", string> = {
+export const ACTION_LABELS: Record<ActionId, string> = {
   walk: "Walk",
   rally: "Rally",
   melee: "Melee",
@@ -29,20 +28,18 @@ export const ACTION_LABELS: Record<ActionId | "walk", string> = {
 // Who this action can target
 export type TargetFilter =
   | "enemy-piece" // any enemy piece (not stone)
-  | "enemy-or-stone" // enemy piece OR stone
   | "ally-piece" // any friendly piece (not self)
   | "any-piece" // any piece (not self)
-  | "stone"; // only stones
+  | "empty-hex"; // unoccupied hex (walk)
 
 // What happens when the action resolves
 export type ActionEffect =
-  | "kill" // remove target piece (respects guard)
-  | "damage-stone" // deal 1 HP to stone
-  | "kill-or-damage-stone" // kill piece or damage stone, depending on target
+  | "kill" // remove target piece
   | "lock" // prevent target from walking next turn
   | "swap" // swap two pieces (needs to2)
   | "rally" // pull ally 1 step toward caster
-  | "teleport-kill"; // caster teleports to target hex and kills them
+  | "teleport-kill" // caster teleports to target hex and kills them
+  | "walk"; // caster relocates to target hex
 
 export interface ActionDef {
   id: ActionId;
@@ -57,12 +54,10 @@ export interface ActionDef {
 export interface PieceDef {
   type: PieceType;
   role: PieceRole;
-  walkRange: number;
-  walkCost: number;
-  walkMotion: WalkMotion;
   /**
-   * Named actions in PRIORITY order. When a click on a hex could trigger more than one
-   * action, the one earliest in this list is used. Walk is implicitly last.
+   * Actions in PRIORITY order. When a click on a hex could trigger more than one
+   * action, the one earliest in this list is used. Walk is just another action and
+   * is listed last.
    */
   actions: ActionDef[];
   armyCost: number;
@@ -80,13 +75,20 @@ export interface Piece {
 export const KING_TYPES: KingType[] = ["king"];
 export const UNIT_TYPES: UnitType[] = [...HERO_TYPES, ...PAWN_TYPES];
 
+const WALK: ActionDef = {
+  id: "walk",
+  cost: 1,
+  range: 1,
+  requiresLos: false,
+  overlay: "walk",
+  targetFilter: "empty-hex",
+  effect: "walk",
+};
+
 export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   king: {
     type: "king",
     role: "king",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "melee",
@@ -94,18 +96,19 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 1,
         requiresLos: false,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
       {
         id: "rally",
         cost: 2,
         range: 2,
-        requiresLos: false,
+        requiresLos: true,
         overlay: "support",
         targetFilter: "ally-piece",
         effect: "rally",
       },
+      WALK,
     ],
     armyCost: 0,
     emoji: "🤴🏻",
@@ -114,9 +117,6 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   witch: {
     type: "witch",
     role: "unit",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "melee",
@@ -124,18 +124,19 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 1,
         requiresLos: false,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
       {
         id: "swap",
         cost: 3,
         range: 3,
-        requiresLos: false,
+        requiresLos: true,
         overlay: "support",
         targetFilter: "any-piece",
         effect: "swap",
       },
+      WALK,
     ],
     armyCost: 3,
     emoji: "🧙",
@@ -144,9 +145,6 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   jailer: {
     type: "jailer",
     role: "unit",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "melee",
@@ -154,18 +152,19 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 1,
         requiresLos: false,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
       {
         id: "lock",
         cost: 2,
         range: 2,
-        requiresLos: false,
+        requiresLos: true,
         overlay: "support",
         targetFilter: "enemy-piece",
         effect: "lock",
       },
+      WALK,
     ],
     armyCost: 2,
     emoji: "👮",
@@ -174,9 +173,6 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   assassin: {
     type: "assassin",
     role: "unit",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "melee",
@@ -184,8 +180,8 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 1,
         requiresLos: false,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
       {
         id: "strike",
@@ -196,6 +192,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         targetFilter: "enemy-piece",
         effect: "teleport-kill",
       },
+      WALK,
     ],
     armyCost: 3,
     emoji: "🥷",
@@ -204,9 +201,6 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   soldier: {
     type: "soldier",
     role: "unit",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "melee",
@@ -214,9 +208,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 1,
         requiresLos: false,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
+      WALK,
     ],
     armyCost: 1,
     emoji: "⚔️",
@@ -225,9 +220,6 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   archer: {
     type: "archer",
     role: "unit",
-    walkRange: 1,
-    walkCost: 1,
-    walkMotion: "free",
     actions: [
       {
         id: "shoot",
@@ -235,9 +227,10 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
         range: 2,
         requiresLos: true,
         overlay: "attack",
-        targetFilter: "enemy-or-stone",
-        effect: "kill-or-damage-stone",
+        targetFilter: "enemy-piece",
+        effect: "kill",
       },
+      WALK,
     ],
     armyCost: 2,
     emoji: "🏹",

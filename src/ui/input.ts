@@ -90,7 +90,7 @@ function handleClick(
       const secondPiece = game.board.get(key(h));
       if (secondPiece && !equals(h, firstTarget) && !equals(h, witchHex)) {
         const action: Action = {
-          kind: "named",
+          kind: "action",
           from: witchHex,
           to: firstTarget,
           actionId: "swap",
@@ -121,7 +121,7 @@ function handleClick(
       }
 
       const action: Action = {
-        kind: matchingAction.kind,
+        kind: "action",
         from: matchingAction.from,
         to: matchingAction.to,
         actionId: matchingAction.actionId,

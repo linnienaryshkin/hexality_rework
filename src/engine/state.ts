@@ -8,10 +8,7 @@ export interface GameState {
   mana: [number, number];
   maxMana: [number, number];
   exhaustion: Map<string, number>;
-  guardedUntilTurn: Map<string, number>;
   lockedUntilTurn: Map<string, number>;
-  inspiredThisTurn: Set<string>;
-  warDrumActive: Set<string>;
   turn: number;
   currentPlayer: PlayerId;
   winner: PlayerId | null;
@@ -63,46 +60,13 @@ export function exhaustCount(state: GameState, pieceId: string): number {
   return total;
 }
 
-export function guardPiece(state: GameState, pieceId: string, untilTurn: number): GameState {
-  const guardedUntilTurn = new Map(state.guardedUntilTurn);
-  guardedUntilTurn.set(pieceId, untilTurn);
-  return { ...state, guardedUntilTurn };
-}
-
 export function lockPiece(state: GameState, pieceId: string, untilTurn: number): GameState {
   const lockedUntilTurn = new Map(state.lockedUntilTurn);
   lockedUntilTurn.set(pieceId, untilTurn);
   return { ...state, lockedUntilTurn };
 }
 
-export function inspirePiece(state: GameState, pieceId: string): GameState {
-  const inspiredThisTurn = new Set(state.inspiredThisTurn);
-  inspiredThisTurn.add(pieceId);
-  return { ...state, inspiredThisTurn };
-}
-
-export function isGuarded(state: GameState, pieceId: string): boolean {
-  const until = state.guardedUntilTurn.get(pieceId);
-  return until !== undefined && state.turn <= until;
-}
-
 export function isLocked(state: GameState, pieceId: string): boolean {
   const until = state.lockedUntilTurn.get(pieceId);
   return until !== undefined && state.turn <= until;
-}
-
-export function isInspired(state: GameState, pieceId: string): boolean {
-  return state.inspiredThisTurn.has(pieceId);
-}
-
-export function consumeInspiration(state: GameState, pieceId: string): GameState {
-  const inspiredThisTurn = new Set(state.inspiredThisTurn);
-  inspiredThisTurn.delete(pieceId);
-  return { ...state, inspiredThisTurn };
-}
-
-export function setWarDrum(state: GameState, pieceIds: string[]): GameState {
-  const warDrumActive = new Set(state.warDrumActive);
-  for (const id of pieceIds) warDrumActive.add(id);
-  return { ...state, warDrumActive };
 }
