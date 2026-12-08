@@ -43,6 +43,11 @@ export interface LegalAction {
   overlay: "walk" | "attack" | "support" | "hextype";
 }
 
+/** The action a click on `h` would trigger, given an already-collapsed action list. */
+export function actionAt(actions: LegalAction[], h: Hex): LegalAction | null {
+  return actions.find((a) => equals(a.to, h)) ?? null;
+}
+
 // --- Board ---
 
 const BOARD_RADIUS = 4;
@@ -237,50 +242,57 @@ export function exhaustCost(base: number, exhausted: number): number {
   return base * (exhausted + 1);
 }
 
+/**
+ * Legal actions for the piece on `from`, at most one per target hex.
+ * Actions are tried in the order of the piece's `actions` list (walk last);
+ * once an action claims a hex, later actions skip it.
+ */
 export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
   const piece = pieceAt(state, from);
   if (!piece || piece.owner !== state.currentPlayer) return [];
 
-  const mana = state.mana[state.currentPlayer];
-  const actions: LegalAction[] = [];
-  const exhausted = exhaustCount(state, piece.id);
-  const inspired = isInspired(state, piece.id);
-  const locked = isLocked(state, piece.id);
-
-  // Walk generation (unless locked)
-  if (!locked) {
-    const walkCost = inspired ? 0 : exhaustCost(PIECE_DEFS[piece.type].walkCost, exhausted);
-    if (mana >= walkCost) {
-      const def = PIECE_DEFS[piece.type];
-      const walkRange = state.warDrumActive.has(piece.id) ? def.walkRange + 1 : def.walkRange;
-
-      if (def.walkMotion === "straight") {
-        const { destinations: straightHexes } = straightLineReachable(
-          state,
-          from,
-          walkRange,
-          piece
-        );
-        for (const to of straightHexes) {
-          actions.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
-        }
-      } else {
-        const reachable = bfsReachable(state, from, walkRange, piece);
-        for (const to of reachable) {
-          actions.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
-        }
-      }
-    }
-  }
-
-  // Named action generation
   const def = PIECE_DEFS[piece.type];
+  const actions: LegalAction[] = [];
+  const claimed = new Set<string>();
+  const claim = (list: LegalAction[]) => {
+    for (const a of list) {
+      const k = key(a.to);
+      if (claimed.has(k)) continue;
+      claimed.add(k);
+      actions.push(a);
+    }
+  };
+
   for (const namedAction of def.actions) {
-    const targets = ACTION_TARGETS[namedAction.id](state, from, piece);
-    actions.push(...targets);
+    claim(ACTION_TARGETS[namedAction.id](state, from, piece));
   }
+  claim(walkActions(state, from, piece));
 
   return actions;
+}
+
+function walkActions(state: GameState, from: Hex, piece: Piece): LegalAction[] {
+  if (isLocked(state, piece.id)) return [];
+
+  const def = PIECE_DEFS[piece.type];
+  const walkCost = isInspired(state, piece.id)
+    ? 0
+    : exhaustCost(def.walkCost, exhaustCount(state, piece.id));
+  if (state.mana[state.currentPlayer] < walkCost) return [];
+
+  const walkRange = state.warDrumActive.has(piece.id) ? def.walkRange + 1 : def.walkRange;
+  const destinations =
+    def.walkMotion === "straight"
+      ? straightLineReachable(state, from, walkRange, piece).destinations
+      : bfsReachable(state, from, walkRange, piece);
+
+  return destinations.map((to) => ({
+    kind: "walk",
+    from,
+    to,
+    cost: walkCost,
+    overlay: "walk",
+  }));
 }
 
 function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {

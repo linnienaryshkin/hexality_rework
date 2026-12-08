@@ -1,11 +1,12 @@
 import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { getLegalActions, LegalAction, applyAction } from "../engine/game";
+import { getLegalActions, actionAt, LegalAction, applyAction } from "../engine/game";
 import type { Action } from "../engine/game";
 import { playSelect } from "./sound";
 
 export interface InputState {
   selected: Hex | null;
+  /** At most one action per target hex (first in the piece's action list). */
   legalActions: LegalAction[];
   hoveredHex: Hex | null;
   swapFirstTarget: Hex | null;
@@ -13,6 +14,22 @@ export interface InputState {
 
 export function createInputState(): InputState {
   return { selected: null, legalActions: [], hoveredHex: null, swapFirstTarget: null };
+}
+
+/**
+ * The action that a click would trigger right now, for hover feedback.
+ * During the swap second-target step, this is the pending swap itself.
+ */
+export function previewAction(input: {
+  selected: Hex | null;
+  legalActions: LegalAction[];
+  hoveredHex: Hex | null;
+  swapFirstTarget?: Hex | null;
+}): LegalAction | null {
+  if (!input.selected) return null;
+  if (input.swapFirstTarget) return actionAt(input.legalActions, input.swapFirstTarget);
+  if (!input.hoveredHex) return null;
+  return actionAt(input.legalActions, input.hoveredHex);
 }
 
 export type OnStateChange = (
@@ -95,7 +112,7 @@ function handleClick(
 
   // If something is selected, check if click is a legal action
   if (input.selected) {
-    const matchingAction = input.legalActions.find((m) => equals(m.to, h));
+    const matchingAction = actionAt(input.legalActions, h);
     if (matchingAction) {
       // Swap action: first click stores the target, waits for second
       if (matchingAction.actionId === "swap") {

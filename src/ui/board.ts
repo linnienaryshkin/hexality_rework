@@ -7,8 +7,9 @@ import {
   TRAMPOLINE_PAIRS,
   TRAMPOLINE_LANDING_KEYS,
 } from "../engine/game";
-import { PieceType, PlayerId, PIECE_DEFS } from "../engine/pieces";
+import { PieceType, PlayerId, PIECE_DEFS, ACTION_LABELS } from "../engine/pieces";
 import { isGuarded, isLocked } from "../engine/state";
+import { previewAction } from "./input";
 
 const HEX_SIZE = 36;
 
@@ -23,6 +24,11 @@ const COLORS = {
     legalAttack: "#4a1010",
     legalSupport: "#0a2a4a",
     legalHexType: "#3a3010",
+    // Brighter fills for the hex the cursor is on, i.e. the action a click will trigger
+    previewWalk: "#2a6a2a",
+    previewAttack: "#8a1a1a",
+    previewSupport: "#1a5a9a",
+    previewHexType: "#6a5a18",
     stone: "#1a1a1a",
     crown: "#2e2000",
     manaPickup: "#0d1f2d",
@@ -57,7 +63,22 @@ export interface RenderOptions {
   selected: Hex | null;
   legalActions: LegalAction[];
   hoveredHex: Hex | null;
+  swapFirstTarget?: Hex | null;
 }
+
+const PREVIEW_FILL: Record<LegalAction["overlay"], string> = {
+  walk: COLORS.hex.previewWalk,
+  attack: COLORS.hex.previewAttack,
+  support: COLORS.hex.previewSupport,
+  hextype: COLORS.hex.previewHexType,
+};
+
+const PREVIEW_STROKE: Record<LegalAction["overlay"], string> = {
+  walk: COLORS.stroke.legalAction,
+  attack: COLORS.stroke.legalAttack,
+  support: COLORS.stroke.legalSupport,
+  hextype: COLORS.stroke.legalHexType,
+};
 
 let hexLayer: SVGGElement | null = null;
 let pieceLayer: SVGGElement | null = null;
@@ -181,6 +202,8 @@ export function renderBoard(
     opts.legalActions.filter((m) => m.overlay === "hextype").map((m) => key(m.to))
   );
 
+  const preview = previewAction(opts);
+
   // Update hex highlights
   for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
     const hKey = g.getAttribute("data-hex")!;
@@ -250,6 +273,12 @@ export function renderBoard(
     }
     if (isHovered && !isSelected) {
       fill = COLORS.hex.hover;
+    }
+    // The hex a click would act on: tint by action type so the outcome is obvious before clicking
+    if (preview && !isSelected && equals(h, preview.to)) {
+      fill = PREVIEW_FILL[preview.overlay];
+      stroke = PREVIEW_STROKE[preview.overlay];
+      strokeWidth = "3";
     }
 
     poly.setAttribute("fill", fill);
@@ -323,6 +352,45 @@ export function renderBoard(
       ghostLayer!.appendChild(g);
     }
   }
+
+  // Action label (name + mana cost) over the hex a click would act on
+  if (preview) {
+    const { x, y } = toPixel(preview.to, HEX_SIZE);
+    ghostLayer!.appendChild(buildActionLabel(preview, x + ox, y + oy));
+  }
+}
+
+function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElement {
+  const label = `${ACTION_LABELS[action.actionId ?? "walk"]} · ${action.cost}`;
+  const g = createSVGEl("g");
+  const w = label.length * 6 + 12;
+  const h = 16;
+  const top = cy - HEX_SIZE * 0.95;
+
+  const bg = createSVGEl("rect");
+  bg.setAttribute("x", String(cx - w / 2));
+  bg.setAttribute("y", String(top));
+  bg.setAttribute("width", String(w));
+  bg.setAttribute("height", String(h));
+  bg.setAttribute("rx", "4");
+  bg.setAttribute("fill", "#120a03");
+  bg.setAttribute("fill-opacity", "0.92");
+  bg.setAttribute("stroke", PREVIEW_STROKE[action.overlay]);
+  bg.setAttribute("stroke-width", "1.5");
+  g.appendChild(bg);
+
+  const t = createSVGEl("text");
+  t.setAttribute("x", String(cx));
+  t.setAttribute("y", String(top + 11.5));
+  t.setAttribute("text-anchor", "middle");
+  t.setAttribute("font-size", "10");
+  t.setAttribute("font-family", "Georgia, serif");
+  t.setAttribute("font-weight", "bold");
+  t.setAttribute("fill", PREVIEW_STROKE[action.overlay]);
+  t.textContent = label;
+  g.appendChild(t);
+
+  return g;
 }
 
 // --- Status badges ---

@@ -7,9 +7,9 @@ import {
 } from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
-import { PIECE_DEFS } from "../engine/pieces";
+import { PIECE_DEFS, OverlayKind } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
-import { attachInput, createInputState, InputState } from "./input";
+import { attachInput, createInputState, previewAction, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
 import { playWalk, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
 
@@ -255,23 +255,34 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
   return Math.min(walkCost, ...namedActionCosts);
 }
 
-function pendingCost(): number | null {
+interface PendingCost {
+  cost: number;
+  overlay: OverlayKind | null;
+}
+
+function pendingCost(): PendingCost | null {
+  // Hovering a target hex while a piece is selected: show exactly what a click would cost
+  const preview = previewAction(inputState);
+  if (preview) return { cost: preview.cost, overlay: preview.overlay };
+
   if (inputState.selected) {
     if (inputState.legalActions.length > 0) {
-      return Math.min(...inputState.legalActions.map((m) => m.cost));
+      return { cost: Math.min(...inputState.legalActions.map((m) => m.cost)), overlay: null };
     }
-    return cheapestCostForHex(inputState.selected);
+    const c = cheapestCostForHex(inputState.selected);
+    return c === null ? null : { cost: c, overlay: null };
   }
   if (inputState.hoveredHex) {
-    return cheapestCostForHex(inputState.hoveredHex);
+    const c = cheapestCostForHex(inputState.hoveredHex);
+    return c === null ? null : { cost: c, overlay: null };
   }
   return null;
 }
 
 function renderStrips() {
-  const cost = pendingCost();
-  renderManaStrip(strip1, 1, gameState, cost);
-  renderManaStrip(strip0, 0, gameState, cost);
+  const pending = pendingCost();
+  renderManaStrip(strip1, 1, gameState, pending);
+  renderManaStrip(strip0, 0, gameState, pending);
   const active = gameState.currentPlayer;
   updateClock(clockBtn0, 0, active, playerTimeMs[0]);
   updateClock(clockBtn1, 1, active, playerTimeMs[1]);
@@ -281,13 +292,14 @@ function renderManaStrip(
   el: HTMLElement,
   player: 0 | 1,
   state: GameState,
-  highlightCost: number | null
+  pending: PendingCost | null
 ) {
   const mana = state.mana[player];
   const maxMana = state.maxMana[player];
   const color = PLAYER_COLOR[player];
   const isActive = state.currentPlayer === player && state.winner === null;
-  const cost = isActive ? highlightCost : null;
+  const cost = isActive && pending ? pending.cost : null;
+  const overlayClass = isActive && pending?.overlay ? ` pip-${pending.overlay}` : "";
 
   const pipsEl = el.querySelector(".pips")!;
   pipsEl.innerHTML = "";
@@ -295,7 +307,8 @@ function renderManaStrip(
   for (let i = 0; i < MAX_MANA; i++) {
     const pip = document.createElement("div");
     if (i < mana) {
-      pip.className = cost !== null && i < cost ? "pip filled pip-spend" : "pip filled";
+      pip.className =
+        cost !== null && i < cost ? `pip filled pip-spend${overlayClass}` : "pip filled";
       pip.style.background = color;
     } else if (i < maxMana) {
       pip.className = cost !== null && i < cost ? "pip empty pip-short" : "pip empty";

@@ -9,6 +9,7 @@
     - [Design Pillars](#design-pillars)
   - [Gameplay Loop \& Mechanics](#gameplay-loop--mechanics)
     - [Core Loop](#core-loop)
+    - [Action Priority](#action-priority)
     - [Win Conditions](#win-conditions)
     - [Mana System](#mana-system)
     - [Army Assembly](#army-assembly)
@@ -76,6 +77,12 @@ Select piece -> tap target hex -> spend mana -> repeat until out of mana or end 
 
 All actions are hex-targeted. Green overlay = walk destinations, colored overlay = other action targets. No sub-menus.
 
+### Action Priority
+
+Every piece has an ordered list of actions (the order of its table in [Pieces](#pieces), top to bottom): Melee first where the piece has it, Walk always last. For each hex, the list is tried from first to last and the **first action that works there is used** — the rest are skipped for that hex.
+
+Example: an Assassin tapping an adjacent enemy uses Melee (1), not Strike (3). Strike is only used on enemies Melee can't reach. The AI follows the same rule.
+
 ### Win Conditions
 
 - **Crown**: walk your king onto the Crown hex 👑 (center of the board) — instant win.
@@ -126,9 +133,9 @@ King starts on your side. Losing your king = losing the game.
 
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. Walking onto the Crown hex 👑 wins the game. |
-| Rally | 2 | 2 | Pull target ally 1 hex toward king. |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. Walking onto the Crown hex 👑 wins the game. |
 
 ### Unit Pool
 
@@ -140,25 +147,25 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
-| Swap | 3 | 3 | Swap positions of any two pieces within range 3. |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
+| Swap | 3 | 3 | Swap positions of any two pieces within range 3. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 👮 Jailer — army cost 2
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
-| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other actions). |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
+| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other actions). |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 🥷 Assassin — army cost 3
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
-| Strike | 3 | 3 | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
+| Strike | 3 | 3 | Teleport to an isolated enemy's hex and kill them (target must have no allies adjacent). |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 #### Pawns
 
@@ -166,15 +173,15 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 🏹 Archer — army cost 2
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 | Shoot | 2 | 2 | Kill target at range 2. Requires line of sight (blocked by pieces/stones). |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ### Piece Rules
 

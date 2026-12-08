@@ -16,6 +16,16 @@ export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
 export type ActionId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
 
+export const ACTION_LABELS: Record<ActionId | "walk", string> = {
+  walk: "Walk",
+  rally: "Rally",
+  melee: "Melee",
+  swap: "Swap",
+  lock: "Lock",
+  strike: "Strike",
+  shoot: "Shoot",
+};
+
 // Who this action can target
 export type TargetFilter =
   | "enemy-piece" // any enemy piece (not stone)
@@ -50,6 +60,10 @@ export interface PieceDef {
   walkRange: number;
   walkCost: number;
   walkMotion: WalkMotion;
+  /**
+   * Named actions in PRIORITY order. When a click on a hex could trigger more than one
+   * action, the one earliest in this list is used. Walk is implicitly last.
+   */
   actions: ActionDef[];
   armyCost: number;
   emoji: string;
