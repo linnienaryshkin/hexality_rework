@@ -2,8 +2,8 @@ import { hex, distance } from "../engine/hex";
 import type { Hex } from "../engine/hex";
 import type { PlayerId } from "../engine/pieces";
 import type { GameState } from "../engine/state";
-import { getLegalMoves, applyAction, endTurn, CROWN } from "../engine/game";
-import type { Action, LegalMove } from "../engine/game";
+import { getLegalActions, applyAction, endTurn, CROWN } from "../engine/game";
+import type { Action, LegalAction } from "../engine/game";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -78,19 +78,19 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
   return score;
 }
 
-function orderedMoves(state: GameState): LegalMove[] {
-  const moves: LegalMove[] = [];
+function orderedActions(state: GameState): LegalAction[] {
+  const actions: LegalAction[] = [];
   for (const [k] of state.board) {
     const [q, r] = k.split(",").map(Number);
-    moves.push(...getLegalMoves(state, { q, r }));
+    actions.push(...getLegalActions(state, { q, r }));
   }
   // Sort: attacks first (regicide threats), then walks toward center, then rest
-  moves.sort((a, b) => {
+  actions.sort((a, b) => {
     const aScore = a.overlay === "attack" ? 0 : a.kind === "walk" ? 1 : 2;
     const bScore = b.overlay === "attack" ? 0 : b.kind === "walk" ? 1 : 2;
     return aScore - bScore;
   });
-  return moves;
+  return actions;
 }
 
 function minimax(
@@ -103,20 +103,20 @@ function minimax(
 ): number {
   if (state.winner !== null || depth === 0) return evaluate(state, aiPlayer);
 
-  const moves = orderedMoves(state);
+  const actions = orderedActions(state);
 
   if (maximizing) {
     const afterEndTurn = endTurn(state);
     let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, false);
     alpha = Math.max(alpha, best);
 
-    for (const move of moves) {
+    for (const action of actions) {
       if (alpha >= beta) break;
       const next = applyAction(state, {
-        kind: move.kind,
-        from: move.from,
-        to: move.to,
-        moveId: move.moveId,
+        kind: action.kind,
+        from: action.from,
+        to: action.to,
+        actionId: action.actionId,
       });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, true);
       best = Math.max(best, score);
@@ -128,13 +128,13 @@ function minimax(
     let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, true);
     beta = Math.min(beta, best);
 
-    for (const move of moves) {
+    for (const action of actions) {
       if (alpha >= beta) break;
       const next = applyAction(state, {
-        kind: move.kind,
-        from: move.from,
-        to: move.to,
-        moveId: move.moveId,
+        kind: action.kind,
+        from: action.from,
+        to: action.to,
+        actionId: action.actionId,
       });
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, false);
       best = Math.min(best, score);
@@ -146,31 +146,31 @@ function minimax(
 
 export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Difficulty): Action {
   const depth = DEPTH[difficulty];
-  const moves = orderedMoves(state);
+  const actions = orderedActions(state);
 
   const endTurnScore = minimax(endTurn(state), aiPlayer, depth - 1, -Infinity, Infinity, false);
   let bestScore = endTurnScore;
-  let bestMove: LegalMove | null = null;
+  let bestAction: LegalAction | null = null;
 
-  for (const move of moves) {
+  for (const action of actions) {
     const next = applyAction(state, {
-      kind: move.kind,
-      from: move.from,
-      to: move.to,
-      moveId: move.moveId,
+      kind: action.kind,
+      from: action.from,
+      to: action.to,
+      actionId: action.actionId,
     });
     const score = minimax(next, aiPlayer, depth - 1, -Infinity, Infinity, true);
     if (score > bestScore) {
       bestScore = score;
-      bestMove = move;
+      bestAction = action;
     }
   }
 
-  if (!bestMove) return { kind: "end-turn", to: hex(0, 0) };
+  if (!bestAction) return { kind: "end-turn", to: hex(0, 0) };
   return {
-    kind: bestMove.kind,
-    from: bestMove.from,
-    to: bestMove.to,
-    moveId: bestMove.moveId,
+    kind: bestAction.kind,
+    from: bestAction.from,
+    to: bestAction.to,
+    actionId: bestAction.actionId,
   };
 }

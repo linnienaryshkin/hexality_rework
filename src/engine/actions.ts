@@ -10,7 +10,7 @@ import {
   DIRECTIONS,
   range as hexRange,
 } from "./hex";
-import { MoveDef, MoveId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
+import { ActionDef, ActionId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
 import {
   GameState,
   pieceAt,
@@ -20,7 +20,7 @@ import {
   isGuarded,
   exhaustCount,
 } from "./state";
-import type { LegalMove, Action } from "./game";
+import type { LegalAction, Action } from "./game";
 
 // --- Line of Sight ---
 
@@ -59,8 +59,8 @@ export function straightLineReachable(
   from: Hex,
   maxSteps: number,
   piece: Piece
-): { moves: Hex[]; ramTargets: { landHex: Hex; enemyHex: Hex }[] } {
-  const moves: Hex[] = [];
+): { destinations: Hex[]; ramTargets: { landHex: Hex; enemyHex: Hex }[] } {
+  const destinations: Hex[] = [];
   const ramTargets: { landHex: Hex; enemyHex: Hex }[] = [];
   const CENTER = hex(0, 0);
 
@@ -82,10 +82,10 @@ export function straightLineReachable(
         break;
       }
 
-      moves.push(target);
+      destinations.push(target);
     }
   }
-  return { moves, ramTargets };
+  return { destinations, ramTargets };
 }
 
 function isOnBoard(h: Hex): boolean {
@@ -114,27 +114,27 @@ function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFi
   }
 }
 
-export function getMoveTargets(
+export function getActionTargets(
   state: GameState,
   from: Hex,
   piece: Piece,
-  moveDef: MoveDef,
+  actionDef: ActionDef,
   usedCount: number
-): LegalMove[] {
-  const cost = moveDef.cost * (usedCount + 1);
+): LegalAction[] {
+  const cost = actionDef.cost * (usedCount + 1);
   if (cost > state.mana[state.currentPlayer]) return [];
 
   // rally needs special pre-check: target must have a valid pull destination
-  const isRally = moveDef.effect === "rally";
+  const isRally = actionDef.effect === "rally";
 
-  const candidates = moveDef.range === 1 ? neighbors(from) : hexRange(from, moveDef.range);
-  const moves: LegalMove[] = [];
+  const candidates = actionDef.range === 1 ? neighbors(from) : hexRange(from, actionDef.range);
+  const actions: LegalAction[] = [];
 
   for (const to of candidates) {
     if (equals(to, from)) continue;
     if (!isOnBoard(to)) continue;
-    if (moveDef.requiresLos && !hasLineOfSight(state, from, to)) continue;
-    if (!matchesFilter(state, to, piece, moveDef.targetFilter)) continue;
+    if (actionDef.requiresLos && !hasLineOfSight(state, from, to)) continue;
+    if (!matchesFilter(state, to, piece, actionDef.targetFilter)) continue;
 
     if (isRally) {
       const pullHex = hexToward(to, from);
@@ -147,28 +147,28 @@ export function getMoveTargets(
         continue;
     }
 
-    moves.push({
+    actions.push({
       kind: "named",
       from,
       to,
       cost,
-      moveId: moveDef.id,
-      overlay: moveDef.overlay,
+      actionId: actionDef.id,
+      overlay: actionDef.overlay,
     });
   }
 
-  return moves;
+  return actions;
 }
 
 // --- Data-driven resolution ---
 
-export function resolveMove(state: GameState, action: Action, piece: Piece): GameState {
-  const moveDef = PIECE_DEFS[piece.type].moves.find((a) => a.id === action.moveId);
-  if (!moveDef) return state;
+export function resolveAction(state: GameState, action: Action, piece: Piece): GameState {
+  const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === action.actionId);
+  if (!actionDef) return state;
 
   const to = action.to;
 
-  switch (moveDef.effect) {
+  switch (actionDef.effect) {
     case "kill": {
       const target = pieceAt(state, to);
       if (!target) return state;
@@ -245,33 +245,38 @@ export function resolveMove(state: GameState, action: Action, piece: Piece): Gam
   }
 }
 
-export type MoveTargetFn = (state: GameState, from: Hex, piece: Piece) => LegalMove[];
+export type ActionTargetFn = (state: GameState, from: Hex, piece: Piece) => LegalAction[];
 
-export const MOVE_TARGETS: Record<MoveId, MoveTargetFn> = {
-  rally: (state, from, piece) => getMoveTargetsById(state, from, piece, "rally"),
-  melee: (state, from, piece) => getMoveTargetsById(state, from, piece, "melee"),
-  swap: (state, from, piece) => getMoveTargetsById(state, from, piece, "swap"),
-  lock: (state, from, piece) => getMoveTargetsById(state, from, piece, "lock"),
-  strike: (state, from, piece) => getMoveTargetsById(state, from, piece, "strike"),
-  shoot: (state, from, piece) => getMoveTargetsById(state, from, piece, "shoot"),
+export const ACTION_TARGETS: Record<ActionId, ActionTargetFn> = {
+  rally: (state, from, piece) => getActionTargetsById(state, from, piece, "rally"),
+  melee: (state, from, piece) => getActionTargetsById(state, from, piece, "melee"),
+  swap: (state, from, piece) => getActionTargetsById(state, from, piece, "swap"),
+  lock: (state, from, piece) => getActionTargetsById(state, from, piece, "lock"),
+  strike: (state, from, piece) => getActionTargetsById(state, from, piece, "strike"),
+  shoot: (state, from, piece) => getActionTargetsById(state, from, piece, "shoot"),
 };
 
-function getMoveTargetsById(state: GameState, from: Hex, piece: Piece, id: MoveId): LegalMove[] {
-  const def = PIECE_DEFS[piece.type].moves.find((a) => a.id === id);
+function getActionTargetsById(
+  state: GameState,
+  from: Hex,
+  piece: Piece,
+  id: ActionId
+): LegalAction[] {
+  const def = PIECE_DEFS[piece.type].actions.find((a) => a.id === id);
   if (!def) return [];
   const used = exhaustCount(state, piece.id);
-  return getMoveTargets(state, from, piece, def, used);
+  return getActionTargets(state, from, piece, def, used);
 }
 
-export type MoveHandler = (state: GameState, action: Action, piece: Piece) => GameState;
+export type ActionHandler = (state: GameState, action: Action, piece: Piece) => GameState;
 
-export const MOVE_HANDLERS: Record<MoveId, MoveHandler> = {
-  rally: resolveMove,
-  melee: resolveMove,
-  swap: resolveMove,
-  lock: resolveMove,
-  strike: resolveMove,
-  shoot: resolveMove,
+export const ACTION_HANDLERS: Record<ActionId, ActionHandler> = {
+  rally: resolveAction,
+  melee: resolveAction,
+  swap: resolveAction,
+  lock: resolveAction,
+  strike: resolveAction,
+  shoot: resolveAction,
 };
 
 // --- Helpers ---

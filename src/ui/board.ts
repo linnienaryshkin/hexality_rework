@@ -2,7 +2,7 @@ import { Hex, toPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
 import {
   boardHexes,
-  LegalMove,
+  LegalAction,
   CROWN,
   TRAMPOLINE_PAIRS,
   TRAMPOLINE_LANDING_KEYS,
@@ -19,7 +19,7 @@ const COLORS = {
     default: "#2c1e0f",
     hover: "#3a2a14",
     selected: "#5c3a0a",
-    legalMove: "#1a3a1a",
+    legalAction: "#1a3a1a",
     legalAttack: "#4a1010",
     legalSupport: "#0a2a4a",
     legalHexType: "#3a3010",
@@ -32,7 +32,7 @@ const COLORS = {
   stroke: {
     default: "#6b4c2a",
     selected: "#f5c842",
-    legalMove: "#4caf50",
+    legalAction: "#4caf50",
     legalAttack: "#e53935",
     legalSupport: "#42a5f5",
     legalHexType: "#c8a030",
@@ -55,7 +55,7 @@ const OWNER_DOT: Record<PlayerId, string> = {
 
 export interface RenderOptions {
   selected: Hex | null;
-  legalMoves: LegalMove[];
+  legalActions: LegalAction[];
   hoveredHex: Hex | null;
 }
 
@@ -169,16 +169,16 @@ export function renderBoard(
   }
 
   const legalWalkKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "walk").map((m) => key(m.to))
+    opts.legalActions.filter((m) => m.overlay === "walk").map((m) => key(m.to))
   );
   const legalAttackKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "attack").map((m) => key(m.to))
+    opts.legalActions.filter((m) => m.overlay === "attack").map((m) => key(m.to))
   );
   const legalSupportKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "support").map((m) => key(m.to))
+    opts.legalActions.filter((m) => m.overlay === "support").map((m) => key(m.to))
   );
   const legalHexTypeKeys = new Set(
-    opts.legalMoves.filter((m) => m.overlay === "hextype").map((m) => key(m.to))
+    opts.legalActions.filter((m) => m.overlay === "hextype").map((m) => key(m.to))
   );
 
   // Update hex highlights
@@ -224,8 +224,8 @@ export function renderBoard(
     let strokeWidth = isCrown ? "2" : "1";
 
     if (isLegalWalk) {
-      fill = COLORS.hex.legalMove;
-      stroke = COLORS.stroke.legalMove;
+      fill = COLORS.hex.legalAction;
+      stroke = COLORS.stroke.legalAction;
       strokeWidth = "2";
     }
     if (isLegalAttack) {
@@ -280,7 +280,7 @@ export function renderBoard(
           ? [...prevState.board.entries()].some(([k, p]) => k === hKey && p.id !== piece.id)
           : false;
         if (attackFlash) flashAttack(g);
-        animateMove(g, cx, cy);
+        animateWalk(g, cx, cy);
         g.setAttribute("data-hex", hKey);
       }
       updateUsedBadge(g, timesUsed);
@@ -306,9 +306,9 @@ export function renderBoard(
   ghostLayer!.innerHTML = "";
   if (opts.selected && opts.hoveredHex) {
     const hovKey = key(opts.hoveredHex);
-    const isLegalMoveDest = legalWalkKeys.has(hovKey);
+    const isLegalActionDest = legalWalkKeys.has(hovKey);
     const selectedPiece = state.board.get(key(opts.selected));
-    if (isLegalMoveDest && selectedPiece) {
+    if (isLegalActionDest && selectedPiece) {
       const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
       const g = buildPieceEl(
         selectedPiece.type,
@@ -375,7 +375,7 @@ function updateUsedBadge(g: SVGGElement, timesUsed: number) {
 
 // --- Animation helpers ---
 
-function animateMove(g: SVGGElement, toCx: number, toCy: number) {
+function animateWalk(g: SVGGElement, toCx: number, toCy: number) {
   const cur = getCurrentTranslate(g);
   g.style.transition = "none";
   g.setAttribute("transform", `translate(${cur.x},${cur.y})`);

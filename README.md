@@ -4,7 +4,7 @@ A turn-based hex strategy game. Rescue your captured king or destroy all enemy p
 
 **[Play →](https://hexality.linnienaryshkin.net/)**
 
-Currently, in development. See [Game Design Document](docs/README.md) for vision and gameplay mechanics.
+Currently, in development. See [Game Design Document](docs/GAMEDESIGN.md) for vision and gameplay mechanics.
 
 ## Dev
 

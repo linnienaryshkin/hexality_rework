@@ -3,7 +3,7 @@ import {
   endTurn,
   applyAction,
   exhaustCost,
-  hasAnyLegalMove,
+  hasAnyLegalAction,
 } from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
@@ -35,11 +35,11 @@ function describeAction(before: GameState, after: GameState, action: Action): st
     return `${who} ${pieceIcon} walked`;
   }
 
-  // Named move
+  // Named action
   if (after.winner === p) return `${who} ${pieceIcon} killed the enemy king — Regicide! ⚔️`;
 
-  const moveName = action.moveId ?? "move";
-  return `${who} ${pieceIcon} used ${moveName}`;
+  const actionName = action.actionId ?? "action";
+  return `${who} ${pieceIcon} used ${actionName}`;
 }
 
 function describeCompact(before: GameState, after: GameState, action: Action): string {
@@ -55,7 +55,7 @@ function describeCompact(before: GameState, after: GameState, action: Action): s
   }
 
   if (after.winner === p) return `${pieceIcon} regicide! ⚔️`;
-  return `${pieceIcon} ${action.moveId ?? ""}`;
+  return `${pieceIcon} ${action.actionId ?? ""}`;
 }
 
 // Per-player AI flags and difficulty
@@ -74,7 +74,7 @@ let lastTickTime: number = 0;
 let clockRunning = false;
 
 let autoEndTimer: ReturnType<typeof setTimeout> | null = null;
-let noMovesHighlight = false;
+let noActionsHighlight = false;
 
 let endTurnArmed = false;
 
@@ -126,16 +126,16 @@ function clearAutoEndTimer() {
     clearTimeout(autoEndTimer);
     autoEndTimer = null;
   }
-  noMovesHighlight = false;
+  noActionsHighlight = false;
 }
 
-function startNoMovesAutoEnd() {
+function startNoActionsAutoEnd() {
   if (autoEndTimer) return;
-  noMovesHighlight = true;
+  noActionsHighlight = true;
   renderStrips();
   autoEndTimer = setTimeout(() => {
     autoEndTimer = null;
-    noMovesHighlight = false;
+    noActionsHighlight = false;
     doEndTurn();
   }, URGENT_SECONDS * 1000);
 }
@@ -195,14 +195,16 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
       playWalk();
       disarmOnAction();
     } else if (lastAction.kind === "named") {
-      // Determine sound based on the move's overlay
+      // Determine sound based on the action's overlay
       const fromPiece = prevState.board.get(`${lastAction.from!.q},${lastAction.from!.r}`);
       if (fromPiece) {
-        const moveDef = PIECE_DEFS[fromPiece.type].moves.find((a) => a.id === lastAction!.moveId);
-        if (moveDef) {
-          if (moveDef.overlay === "attack") playAttack();
-          else if (moveDef.overlay === "support") playSupport();
-          else if (moveDef.overlay === "hextype") playHexType();
+        const actionDef = PIECE_DEFS[fromPiece.type].actions.find(
+          (a) => a.id === lastAction!.actionId
+        );
+        if (actionDef) {
+          if (actionDef.overlay === "attack") playAttack();
+          else if (actionDef.overlay === "support") playSupport();
+          else if (actionDef.overlay === "hextype") playHexType();
         }
       }
       disarmOnAction();
@@ -230,8 +232,8 @@ function onChange(newGame: GameState, newInput: InputState, gameChanged = true, 
       startChessClock();
     }
     const p = gameState.currentPlayer;
-    if (gameState.mana[p] === 0 || !hasAnyLegalMove(gameState)) {
-      startNoMovesAutoEnd();
+    if (gameState.mana[p] === 0 || !hasAnyLegalAction(gameState)) {
+      startNoActionsAutoEnd();
     }
   }
 }
@@ -249,14 +251,14 @@ function cheapestCostForHex(h: { q: number; r: number }): number | null {
   }
   const def = PIECE_DEFS[piece.type];
   const walkCost = exhaustCost(def.walkCost, exhausted);
-  const namedMoveCosts = def.moves.map((a) => exhaustCost(a.cost, exhausted));
-  return Math.min(walkCost, ...namedMoveCosts);
+  const namedActionCosts = def.actions.map((a) => exhaustCost(a.cost, exhausted));
+  return Math.min(walkCost, ...namedActionCosts);
 }
 
 function pendingCost(): number | null {
   if (inputState.selected) {
-    if (inputState.legalMoves.length > 0) {
-      return Math.min(...inputState.legalMoves.map((m) => m.cost));
+    if (inputState.legalActions.length > 0) {
+      return Math.min(...inputState.legalActions.map((m) => m.cost));
     }
     return cheapestCostForHex(inputState.selected);
   }
@@ -428,7 +430,7 @@ function updateClock(
 
   const secsLeft = timeMs / 1000;
   const isUrgent = (isActive && secsLeft <= 30) || endTurnArmed;
-  const highlight = isActive && noMovesHighlight;
+  const highlight = isActive && noActionsHighlight;
 
   ctx.btn.classList.toggle("clock-urgent", isUrgent);
   ctx.btn.classList.toggle("clock-highlight", highlight);

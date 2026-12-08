@@ -43,15 +43,15 @@ export function spendMana(state: GameState, amount: number): GameState {
 }
 
 // Keys are "${pieceId}:${actionId}" e.g. "${pieceId}:walk" or "${pieceId}:melee"
-export function recordExhaustion(state: GameState, pieceId: string, moveId: string): GameState {
+export function recordExhaustion(state: GameState, pieceId: string, actionId: string): GameState {
   const exhaustion = new Map(state.exhaustion);
-  const k = `${pieceId}:${moveId}`;
+  const k = `${pieceId}:${actionId}`;
   exhaustion.set(k, (exhaustion.get(k) ?? 0) + 1);
   return { ...state, exhaustion };
 }
 
-export function exhaustFor(state: GameState, pieceId: string, moveId: string): number {
-  return state.exhaustion.get(`${pieceId}:${moveId}`) ?? 0;
+export function exhaustFor(state: GameState, pieceId: string, actionId: string): number {
+  return state.exhaustion.get(`${pieceId}:${actionId}`) ?? 0;
 }
 
 export function exhaustCount(state: GameState, pieceId: string): number {

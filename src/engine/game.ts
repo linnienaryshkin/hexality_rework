@@ -4,7 +4,7 @@ import {
   PieceType,
   PlayerId,
   PIECE_DEFS,
-  MoveId,
+  ActionId,
   KingType,
   HeroType,
   PawnType,
@@ -22,24 +22,24 @@ import {
   isInspired,
   consumeInspiration,
 } from "./state";
-import { MOVE_TARGETS, MOVE_HANDLERS, straightLineReachable } from "./moves";
+import { ACTION_TARGETS, ACTION_HANDLERS, straightLineReachable } from "./actions";
 
-export type MoveKind = "walk" | "named" | "end-turn";
+export type ActionKind = "walk" | "named" | "end-turn";
 
 export interface Action {
-  kind: MoveKind;
+  kind: ActionKind;
   from?: Hex;
   to: Hex;
-  moveId?: MoveId;
+  actionId?: ActionId;
   to2?: Hex;
 }
 
-export interface LegalMove {
+export interface LegalAction {
   kind: "walk" | "named";
   from: Hex;
   to: Hex;
   cost: number;
-  moveId?: MoveId;
+  actionId?: ActionId;
   overlay: "walk" | "attack" | "support" | "hextype";
 }
 
@@ -237,12 +237,12 @@ export function exhaustCost(base: number, exhausted: number): number {
   return base * (exhausted + 1);
 }
 
-export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
+export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
   const piece = pieceAt(state, from);
   if (!piece || piece.owner !== state.currentPlayer) return [];
 
   const mana = state.mana[state.currentPlayer];
-  const moves: LegalMove[] = [];
+  const actions: LegalAction[] = [];
   const exhausted = exhaustCount(state, piece.id);
   const inspired = isInspired(state, piece.id);
   const locked = isLocked(state, piece.id);
@@ -255,27 +255,32 @@ export function getLegalMoves(state: GameState, from: Hex): LegalMove[] {
       const walkRange = state.warDrumActive.has(piece.id) ? def.walkRange + 1 : def.walkRange;
 
       if (def.walkMotion === "straight") {
-        const { moves: straightMoves } = straightLineReachable(state, from, walkRange, piece);
-        for (const to of straightMoves) {
-          moves.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
+        const { destinations: straightHexes } = straightLineReachable(
+          state,
+          from,
+          walkRange,
+          piece
+        );
+        for (const to of straightHexes) {
+          actions.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
         }
       } else {
         const reachable = bfsReachable(state, from, walkRange, piece);
         for (const to of reachable) {
-          moves.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
+          actions.push({ kind: "walk", from, to, cost: walkCost, overlay: "walk" });
         }
       }
     }
   }
 
-  // Named move generation
+  // Named action generation
   const def = PIECE_DEFS[piece.type];
-  for (const namedMove of def.moves) {
-    const namedMoves = MOVE_TARGETS[namedMove.id](state, from, piece);
-    moves.push(...namedMoves);
+  for (const namedAction of def.actions) {
+    const targets = ACTION_TARGETS[namedAction.id](state, from, piece);
+    actions.push(...targets);
   }
 
-  return moves;
+  return actions;
 }
 
 function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
@@ -355,21 +360,21 @@ export function applyAction(state: GameState, action: Action): GameState {
     return next;
   }
 
-  // Named move
-  const moveId = action.moveId!;
-  const moveDef = PIECE_DEFS[piece.type].moves.find((a) => a.id === moveId);
-  if (!moveDef) return state;
+  // Named action
+  const actionId = action.actionId!;
+  const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === actionId);
+  if (!actionDef) return state;
 
   const exhausted = exhaustCount(state, piece.id);
-  const namedMoveCost = inspired ? 0 : exhaustCost(moveDef.cost, exhausted);
-  if (state.mana[state.currentPlayer] < namedMoveCost) return state;
+  const namedActionCost = inspired ? 0 : exhaustCost(actionDef.cost, exhausted);
+  if (state.mana[state.currentPlayer] < namedActionCost) return state;
 
   let next = inspired ? consumeInspiration(state, piece.id) : state;
-  next = spendMana(next, namedMoveCost);
-  next = recordExhaustion(next, piece.id, moveId);
+  next = spendMana(next, namedActionCost);
+  next = recordExhaustion(next, piece.id, actionId);
 
-  // Resolve named move
-  next = MOVE_HANDLERS[moveId](next, action, piece);
+  // Resolve named action
+  next = ACTION_HANDLERS[actionId](next, action, piece);
 
   // Check regicide: if any king was killed
   next = checkRegicide(next);
@@ -445,11 +450,11 @@ function randomEmptyNonSpecialHex(state: GameState): string | null {
   return key(candidates[Math.floor(Math.random() * candidates.length)]);
 }
 
-export function hasAnyLegalMove(state: GameState): boolean {
+export function hasAnyLegalAction(state: GameState): boolean {
   for (const [k, piece] of state.board) {
     if (piece.owner !== state.currentPlayer) continue;
     const [q, r] = k.split(",").map(Number);
-    if (getLegalMoves(state, { q, r }).length > 0) return true;
+    if (getLegalActions(state, { q, r }).length > 0) return true;
   }
   return false;
 }

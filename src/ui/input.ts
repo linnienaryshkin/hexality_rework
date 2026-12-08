@@ -1,18 +1,18 @@
 import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { getLegalMoves, LegalMove, applyAction } from "../engine/game";
+import { getLegalActions, LegalAction, applyAction } from "../engine/game";
 import type { Action } from "../engine/game";
 import { playSelect } from "./sound";
 
 export interface InputState {
   selected: Hex | null;
-  legalMoves: LegalMove[];
+  legalActions: LegalAction[];
   hoveredHex: Hex | null;
   swapFirstTarget: Hex | null;
 }
 
 export function createInputState(): InputState {
-  return { selected: null, legalMoves: [], hoveredHex: null, swapFirstTarget: null };
+  return { selected: null, legalActions: [], hoveredHex: null, swapFirstTarget: null };
 }
 
 export type OnStateChange = (
@@ -64,11 +64,11 @@ function handleClick(
 
   // Swap second-target flow
   if (input.swapFirstTarget) {
-    const swapMove = input.legalMoves.find(
-      (m) => m.moveId === "swap" && equals(m.to, input.swapFirstTarget!)
+    const swapAction = input.legalActions.find(
+      (m) => m.actionId === "swap" && equals(m.to, input.swapFirstTarget!)
     );
-    if (swapMove) {
-      const witchHex = swapMove.from;
+    if (swapAction) {
+      const witchHex = swapAction.from;
       const firstTarget = input.swapFirstTarget;
       const secondPiece = game.board.get(key(h));
       if (secondPiece && !equals(h, firstTarget) && !equals(h, witchHex)) {
@@ -76,13 +76,13 @@ function handleClick(
           kind: "named",
           from: witchHex,
           to: firstTarget,
-          moveId: "swap",
+          actionId: "swap",
           to2: h,
         };
         const newGame = applyAction(game, action);
         onChange(
           newGame,
-          { selected: null, legalMoves: [], hoveredHex: h, swapFirstTarget: null },
+          { selected: null, legalActions: [], hoveredHex: h, swapFirstTarget: null },
           true,
           action
         );
@@ -93,26 +93,26 @@ function handleClick(
     return;
   }
 
-  // If something is selected, check if click is a legal move
+  // If something is selected, check if click is a legal action
   if (input.selected) {
-    const matchingMove = input.legalMoves.find((m) => equals(m.to, h));
-    if (matchingMove) {
-      // Swap ability: first click stores the target, waits for second
-      if (matchingMove.moveId === "swap") {
+    const matchingAction = input.legalActions.find((m) => equals(m.to, h));
+    if (matchingAction) {
+      // Swap action: first click stores the target, waits for second
+      if (matchingAction.actionId === "swap") {
         onChange(game, { ...input, swapFirstTarget: h }, false);
         return;
       }
 
       const action: Action = {
-        kind: matchingMove.kind,
-        from: matchingMove.from,
-        to: matchingMove.to,
-        moveId: matchingMove.moveId,
+        kind: matchingAction.kind,
+        from: matchingAction.from,
+        to: matchingAction.to,
+        actionId: matchingAction.actionId,
       };
       const newGame = applyAction(game, action);
       onChange(
         newGame,
-        { selected: null, legalMoves: [], hoveredHex: h, swapFirstTarget: null },
+        { selected: null, legalActions: [], hoveredHex: h, swapFirstTarget: null },
         true,
         action
       );
@@ -121,7 +121,7 @@ function handleClick(
 
     // Clicking the already-selected hex deselects
     if (equals(h, input.selected)) {
-      onChange(game, { ...input, selected: null, legalMoves: [], swapFirstTarget: null }, false);
+      onChange(game, { ...input, selected: null, legalActions: [], swapFirstTarget: null }, false);
       return;
     }
   }
@@ -129,15 +129,15 @@ function handleClick(
   // Try to select a friendly piece
   const piece = game.board.get(key(h));
   if (piece && piece.owner === game.currentPlayer) {
-    const legalMoves = getLegalMoves(game, h);
+    const legalActions = getLegalActions(game, h);
     playSelect();
     onPieceSelect?.();
-    onChange(game, { selected: h, legalMoves, hoveredHex: h, swapFirstTarget: null }, false);
+    onChange(game, { selected: h, legalActions, hoveredHex: h, swapFirstTarget: null }, false);
     return;
   }
 
   // Click on empty / enemy with nothing selected — deselect
-  onChange(game, { ...input, selected: null, legalMoves: [], swapFirstTarget: null }, false);
+  onChange(game, { ...input, selected: null, legalActions: [], swapFirstTarget: null }, false);
 }
 
 function hexFromEvent(e: MouseEvent, svg: SVGSVGElement): Hex | null {

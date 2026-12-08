@@ -14,9 +14,9 @@ export type OverlayKind = "walk" | "attack" | "support" | "hextype";
 export const HERO_TYPES: HeroType[] = ["witch", "jailer", "assassin"];
 export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
-export type MoveId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
+export type ActionId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot";
 
-// Who this move can target
+// Who this action can target
 export type TargetFilter =
   | "enemy-piece" // any enemy piece (not stone)
   | "enemy-or-stone" // enemy piece OR stone
@@ -24,8 +24,8 @@ export type TargetFilter =
   | "any-piece" // any piece (not self)
   | "stone"; // only stones
 
-// What happens when the move resolves
-export type MoveEffect =
+// What happens when the action resolves
+export type ActionEffect =
   | "kill" // remove target piece (respects guard)
   | "damage-stone" // deal 1 HP to stone
   | "kill-or-damage-stone" // kill piece or damage stone, depending on target
@@ -34,14 +34,14 @@ export type MoveEffect =
   | "rally" // pull ally 1 step toward caster
   | "teleport-kill"; // caster teleports to target hex and kills them
 
-export interface MoveDef {
-  id: MoveId;
+export interface ActionDef {
+  id: ActionId;
   cost: number;
   range: number;
   requiresLos: boolean;
   overlay: OverlayKind;
   targetFilter: TargetFilter;
-  effect: MoveEffect;
+  effect: ActionEffect;
 }
 
 export interface PieceDef {
@@ -50,7 +50,7 @@ export interface PieceDef {
   walkRange: number;
   walkCost: number;
   walkMotion: WalkMotion;
-  moves: MoveDef[];
+  actions: ActionDef[];
   armyCost: number;
   emoji: string;
   name: string;
@@ -73,7 +73,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "melee",
         cost: 1,
@@ -103,7 +103,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "melee",
         cost: 1,
@@ -133,7 +133,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "melee",
         cost: 1,
@@ -163,7 +163,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "melee",
         cost: 1,
@@ -193,7 +193,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "melee",
         cost: 1,
@@ -214,7 +214,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     walkRange: 1,
     walkCost: 1,
     walkMotion: "free",
-    moves: [
+    actions: [
       {
         id: "shoot",
         cost: 2,
