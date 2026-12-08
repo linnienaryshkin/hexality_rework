@@ -20,12 +20,14 @@
     - [Unit Pool](#unit-pool)
       - [Heroes](#heroes)
         - [🧙 Witch — army cost 3](#-witch--army-cost-3)
-        - [👮 Jailer — army cost 2](#-jailer--army-cost-2)
+        - [👻 Ghost — army cost 3](#-ghost--army-cost-3)
         - [🥷 Assassin — army cost 3](#-assassin--army-cost-3)
       - [Pawns](#pawns)
         - [⚔️ Soldier — army cost 1](#️-soldier--army-cost-1)
         - [🏹 Archer — army cost 2](#-archer--army-cost-2)
     - [Piece Rules](#piece-rules)
+      - [Action Stack](#action-stack)
+      - [Scare resolution](#scare-resolution)
   - [Game World, Story, \& Levels](#game-world-story--levels)
     - [Factions](#factions)
     - [Level Progression](#level-progression)
@@ -40,17 +42,18 @@
 | **Hex** | A single cell on the board. All positions and ranges are measured in hex steps. |
 | **Board** | A radius-4 hexagonal grid (61 hexes total). |
 | **Piece** | Any unit on the board — king, hero, or pawn. |
-| **King** | The royal piece. Losing it ends the game (Regicide). The only piece that can occupy the Crown hex. |
+| **King** | The royal piece. Losing it ends the game (Regicide). |
 | **Hero** | A named, unique unit. At most one of each hero type per army. |
 | **Pawn** | A generic unit. Multiple copies of the same type are allowed in an army. |
 | **Army** | One player's full force: king + heroes + pawns. Generated automatically before each game within a shared budget. |
 | **Army cost** | The budget value of a piece, used when assembling armies. |
 | **Mana** | The resource spent on actions. Refills fully each turn; unused mana is lost. |
-| **Walk** | A logistics action: relocate a piece to a reachable empty hex within its walk range. Always available unless locked. One of several possible action types (others may be added in future). |
+| **Walk** | A logistics action: relocate a piece to a reachable empty hex within its walk range. One of several possible action types (others may be added in future). |
 | **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
 | **Action** | Any mana-spending act by a piece — walk, melee, shoot, etc.. All actions exhaust the piece equally. |
+| **Action Stack** | The LIFO stack of pending effects (arrivals, kills, pickups) that an action sets off. Resolved depth-first until empty or the game ends. |
 | **Exhaust** | Each action a piece takes in one turn raises its next cost: base × (total actions taken + 1). |
-| **Crown** | Win condition: walk your king onto the Crown hex 👑 (center of the board). |
+| **Crown** | Win condition: get your king onto the Crown hex 👑 (center of the board), by any means. |
 | **Regicide** | Win condition: kill the enemy king. |
 
 ## Core Vision
@@ -77,6 +80,8 @@ Select piece -> tap target hex -> spend mana -> repeat until out of mana or end 
 
 All actions are hex-targeted. Green overlay = walk destinations, colored overlay = other action targets. No sub-menus.
 
+Hovering an action target previews its outcome on the board. For forced moves (Rally, Scare) an arrow and a translucent piece show where each affected piece will end up, and a red cross marks every piece that will die.
+
 ### Action Priority
 
 Every piece has an ordered list of actions (the order of its table in [Pieces](#pieces), top to bottom): Melee first where the piece has it, Walk always last. For each hex, the list is tried from first to last and the **first action that works there is used** — the rest are skipped for that hex.
@@ -85,10 +90,10 @@ Example: an Assassin tapping an adjacent enemy uses Melee (1), not Strike (3). S
 
 ### Win Conditions
 
-- **Crown**: walk your king onto the Crown hex 👑 (center of the board) — instant win.
+- **Crown**: get your king onto the Crown hex 👑 (center of the board) — instant win. Walking, Rally, Scare, Swap, or a trampoline landing all count.
 - **Regicide**: kill the enemy king.
 
-The Crown hex cannot be occupied by any non-king piece. Only a king walking onto it triggers the Crown victory.
+Any piece may stand on the Crown hex. Only a king arriving there triggers the Crown victory, however it got there. If a scare or rally puts the enemy king on the Crown, the enemy wins.
 
 These two conditions create a tension triangle:
 
@@ -117,9 +122,9 @@ These two conditions create a tension triangle:
 All special hexes are placed symmetrically at game start.
 
 - **Stones** 🪨: impassable. Block walking and line of sight. Indestructible — cannot be targeted by any action.
-- **Crown hex** 👑: the center hex. Only the king can walk onto it; doing so wins the game instantly.
-- **ManaPickup** 🔷: appears on a random empty non-special hex. At most one on the board at a time. After being collected, a 3-turn cooldown begins; each subsequent turn without one on the map increases spawn probability (base 25%, +25% per drought turn). Walking onto it grants the collecting player +3 mana immediately.
-- **Trampoline** ☄️ + landing: two symmetric trampolines, each with its own fixed landing hex at least 3 hexes away. Walking onto a trampoline immediately moves the piece to its landing hex; any piece already there is destroyed (regardless of owner). The landing hex is coloured to signal where the piece will land.
+- **Crown hex** 👑: the center hex. Any piece can stand on it. A king that arrives there wins the game instantly.
+- **ManaPickup** 🔷: appears on a random empty non-special hex. At most one on the board at a time. After being collected, a 3-turn cooldown begins; each subsequent turn without one on the map increases spawn probability (base 25%, +25% per drought turn). Arriving on it, by any means, grants the piece's owner +3 mana immediately.
+- **Trampoline** ☄️ + landing: two symmetric trampolines, each with its own fixed landing hex at least 3 hexes away. Any piece that arrives on a trampoline, by any means, immediately moves to its landing hex. Any piece already there is destroyed (regardless of owner). The landing hex is coloured to signal where the piece will land. Pieces never rest on a trampoline hex. A landing is itself an arrival, so it can chain (see [Action Stack](#action-stack)).
 
 ### Turn Clock
 
@@ -134,8 +139,8 @@ King starts on your side. Losing your king = losing the game.
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. |
-| Walk | 1 | 1 | Relocate to any adjacent empty hex. Walking onto the Crown hex 👑 wins the game. |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pulled piece's new hex is resolved as an arrival via the [Action Stack](#action-stack). |
+| Walk | 1 | 1 | Relocate to any adjacent empty hex. Reaching the Crown hex 👑 wins the game. |
 
 ### Unit Pool
 
@@ -151,12 +156,11 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 | Swap | 3 | 3 | Swap positions of any two pieces within range 3. Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
-##### 👮 Jailer — army cost 2
+##### 👻 Ghost — army cost 3
 
 | Action | Range | Cost | Description |
 | ------ | ----- | ---- | ----------- |
-| Melee | 1 | 1 | Kill an adjacent enemy. |
-| Lock | 2 | 2 | Target enemy cannot walk next turn (can still use other actions). Requires line of sight. |
+| Scare | 2 | 2 | Frighten a target enemy so it flees 1 hex directly away from the Ghost. Works at distance 1 or 2. The target must be in a straight line (one of the 6 hex axes) and visible (line of sight). If the destination is blocked, the target is crushed. See [Scare resolution](#scare-resolution). |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. |
 
 ##### 🥷 Assassin — army cost 3
@@ -186,8 +190,58 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 ### Piece Rules
 
 - All pieces die in one hit.
-- Crown hex 👑: only the king can walk onto it (instant Crown win).
+- Crown hex 👑: any piece can stand on it; a king arriving there wins instantly.
 - Trampoline kill counts as a regular death — triggers regicide/annihilation check.
+- Every arrival, whether voluntary (Walk, Strike) or forced (Rally, Scare, Swap), is resolved the same way. There is no "forced moves skip hex effects" exception.
+
+#### Action Stack
+
+Every action resolves through one **Action Stack**, a LIFO stack of pending effects. Walk, Rally, Scare, Swap, and Strike all use it, and so do the effects they cause.
+
+**Effects**
+
+| Effect | What it does | May push |
+| ------ | ------------ | -------- |
+| Arrive(piece, hex) | Moves the piece to the hex, then checks what is there. | Trampoline: Kill(occupant of landing hex), then Arrive(piece, landing). ManaPickup: Collect. Crown: Win (king only). |
+| Kill(piece) | Removes the piece from the board. | Regicide check: Win for the other player if it was a king. |
+| Collect(owner) | Gives the owner +3 mana and removes the pickup. | Nothing. |
+| Win(player) | Sets the winner. | Nothing. |
+
+**Resolution loop**
+
+1. The action pushes its initial effects (for example Scare: Kill(target) if crushed, else Arrive(target, destination)).
+2. Pop the top effect and apply it. Any effects it triggers are pushed on top.
+3. Repeat until the stack is empty or a winner is set.
+
+**Rules**
+
+- **LIFO / depth-first**: effects pushed by an effect resolve before anything already waiting below. One chain finishes before the next one starts.
+- **Order of initial effects**: an action that creates several effects pushes them in reverse, so the first listed resolves first. Swap resolves the first-selected piece, then the second. Scare-crush resolves the target's Kill, then the blocker's.
+- **Lazy checks**: an effect names its piece and checks the board when popped. If the piece is already dead, or no longer where the effect expects, the effect does nothing.
+- **Game over stops resolution**: once a winner is set, the stack is discarded. The first win in resolution order counts, so if both kings die from one Scare, the first Kill resolved decides who loses.
+- **Chains**: a trampoline landing is a new Arrive, so trampolines can lead to trampolines. A chain ending on the Crown wins for a king, and one ending on a ManaPickup collects it.
+- **Loop guard**: resolution stops after a fixed number of effects (e.g. 100). Map layouts should not contain trampoline loops.
+- **Event log**: each applied effect is recorded in order, so the UI can animate the chain step by step.
+
+Example: a Ghost scares an enemy piece onto a trampoline, and an ally of the Ghost stands on the landing hex. The stack runs Arrive(enemy, trampoline), then Kill(ally), then Arrive(enemy, landing). If that landing hex were the Crown and the enemy a king, Win(its owner) would be pushed next and the game would end.
+
+#### Scare resolution
+
+The target flees 1 hex directly away from the Ghost. The destination decides the outcome:
+
+| Destination | Result |
+| ----------- | ------ |
+| Empty hex | Target arrives there (see [Action Stack](#action-stack)). |
+| Crown hex | Target arrives there. A king there wins for its owner. |
+| Trampoline | Target jumps to the landing hex and chains onward. Any piece there is destroyed. |
+| ManaPickup | Target arrives there and its owner collects the pickup. |
+| Stone | Target is crushed. The stone is unaffected. |
+| Board edge | Target is crushed. |
+| Another piece (any owner, king included) | **Both** the target and the piece behind it are crushed. |
+
+- If the target survives, its destination is resolved through the [Action Stack](#action-stack). Friendly fire applies. Crushing your own piece, or your own king, is allowed and costs you that piece or the game.
+- Kings are treated like any other piece. Crushing one is Regicide.
+- Scare targets enemies only, not allies.
 
 ## Game World, Story, & Levels
 
@@ -227,4 +281,5 @@ Single fixed map (radius-4 hex board with stones, trampolines, and a ManaPickup 
 - [ ] Sound design for new pieces/actions
 - [ ] Balance testing with full army pool
 - [ ] Exact army budget math (total budget, piece costs)
-- [ ] Trampoline balance — landing hex placement, interaction with king (crown win via trampoline?)
+- [ ] Ghost balance — cost 3, crush into the enemy king for 2 mana, edge crushes
+- [ ] Trampoline balance — landing hex placement, a king landing on the Crown via trampoline wins

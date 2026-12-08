@@ -8,7 +8,6 @@ export interface GameState {
   mana: [number, number];
   maxMana: [number, number];
   exhaustion: Map<string, number>;
-  lockedUntilTurn: Map<string, number>;
   turn: number;
   currentPlayer: PlayerId;
   winner: PlayerId | null;
@@ -60,13 +59,13 @@ export function exhaustCount(state: GameState, pieceId: string): number {
   return total;
 }
 
-export function lockPiece(state: GameState, pieceId: string, untilTurn: number): GameState {
-  const lockedUntilTurn = new Map(state.lockedUntilTurn);
-  lockedUntilTurn.set(pieceId, untilTurn);
-  return { ...state, lockedUntilTurn };
-}
-
-export function isLocked(state: GameState, pieceId: string): boolean {
-  const until = state.lockedUntilTurn.get(pieceId);
-  return until !== undefined && state.turn <= until;
+/** Locate a piece by id. Linear scan: boards hold at most ~16 pieces. */
+export function findPiece(state: GameState, pieceId: string): { hex: Hex; piece: Piece } | null {
+  for (const [k, piece] of state.board) {
+    if (piece.id === pieceId) {
+      const [q, r] = k.split(",").map(Number);
+      return { hex: { q, r }, piece };
+    }
+  }
+  return null;
 }

@@ -1,26 +1,26 @@
 export type PlayerId = 0 | 1;
 
-export type PieceType = "king" | "witch" | "jailer" | "assassin" | "soldier" | "archer";
+export type PieceType = "king" | "witch" | "ghost" | "assassin" | "soldier" | "archer";
 
 export type KingType = "king";
-export type HeroType = "witch" | "jailer" | "assassin";
+export type HeroType = "witch" | "ghost" | "assassin";
 export type PawnType = "soldier" | "archer";
 export type UnitType = HeroType | PawnType;
 
 export type PieceRole = "king" | "unit";
 export type OverlayKind = "walk" | "attack" | "support" | "hextype";
 
-export const HERO_TYPES: HeroType[] = ["witch", "jailer", "assassin"];
+export const HERO_TYPES: HeroType[] = ["witch", "ghost", "assassin"];
 export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
 
-export type ActionId = "rally" | "melee" | "swap" | "lock" | "strike" | "shoot" | "walk";
+export type ActionId = "rally" | "melee" | "swap" | "scare" | "strike" | "shoot" | "walk";
 
 export const ACTION_LABELS: Record<ActionId, string> = {
   walk: "Walk",
   rally: "Rally",
   melee: "Melee",
   swap: "Swap",
-  lock: "Lock",
+  scare: "Scare",
   strike: "Strike",
   shoot: "Shoot",
 };
@@ -35,7 +35,7 @@ export type TargetFilter =
 // What happens when the action resolves
 export type ActionEffect =
   | "kill" // remove target piece
-  | "lock" // prevent target from walking next turn
+  | "scare" // target flees 1 hex directly away from caster; crushed if blocked
   | "swap" // swap two pieces (needs to2)
   | "rally" // pull ally 1 step toward caster
   | "teleport-kill" // caster teleports to target hex and kills them
@@ -142,33 +142,24 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     emoji: "🧙",
     name: "Witch",
   },
-  jailer: {
-    type: "jailer",
+  ghost: {
+    type: "ghost",
     role: "unit",
     actions: [
       {
-        id: "melee",
-        cost: 1,
-        range: 1,
-        requiresLos: false,
-        overlay: "attack",
-        targetFilter: "enemy-piece",
-        effect: "kill",
-      },
-      {
-        id: "lock",
+        id: "scare",
         cost: 2,
         range: 2,
         requiresLos: true,
-        overlay: "support",
+        overlay: "attack",
         targetFilter: "enemy-piece",
-        effect: "lock",
+        effect: "scare",
       },
       WALK,
     ],
-    armyCost: 2,
-    emoji: "👮",
-    name: "Jailer",
+    armyCost: 3,
+    emoji: "👻",
+    name: "Ghost",
   },
   assassin: {
     type: "assassin",

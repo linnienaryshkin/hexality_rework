@@ -11,15 +11,9 @@ import {
   range as hexRange,
 } from "./hex";
 import { ActionDef, ActionId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
-import {
-  GameState,
-  pieceAt,
-  placePiece,
-  removePiece,
-  lockPiece,
-  exhaustCount,
-  isLocked,
-} from "./state";
+import { GameState, pieceAt, exhaustCount } from "./state";
+import { isOnBoard } from "./map";
+import { Effect, arrive, kill, swap } from "./stack";
 import type { LegalAction, Action } from "./game";
 
 // --- Line of Sight ---
@@ -52,13 +46,9 @@ function hexRound(q: number, r: number): Hex {
   return hex(rq, rr);
 }
 
-function isOnBoard(h: Hex): boolean {
-  return Math.abs(h.q) <= 4 && Math.abs(h.r) <= 4 && Math.abs(h.q + h.r) <= 4;
-}
-
 // --- Walk reachability (BFS around obstacles) ---
 
-export function bfsReachable(state: GameState, from: Hex, maxSteps: number, piece: Piece): Hex[] {
+export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex[] {
   const cost = new Map<string, number>();
   cost.set(key(from), 0);
   const queue: [number, Hex][] = [[0, from]];
@@ -71,8 +61,6 @@ export function bfsReachable(state: GameState, from: Hex, maxSteps: number, piec
     for (const n of neighbors(current)) {
       if (!isOnBoard(n)) continue;
       if (state.stones.has(key(n))) continue;
-      // Crown hex blocks non-kings
-      if (equals(n, hex(0, 0)) && piece.role !== "king") continue;
       const nKey = key(n);
       const newCost = c + 1;
       if (newCost > maxSteps) continue;
@@ -109,13 +97,10 @@ function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFi
 function walkTargets(
   state: GameState,
   from: Hex,
-  piece: Piece,
   actionDef: ActionDef,
   cost: number
 ): LegalAction[] {
-  if (isLocked(state, piece.id)) return [];
-
-  const destinations = bfsReachable(state, from, actionDef.range, piece);
+  const destinations = bfsReachable(state, from, actionDef.range);
 
   return destinations.map((to) => ({
     from,
@@ -136,7 +121,7 @@ export function getActionTargets(
   const cost = actionDef.cost * (usedCount + 1);
   if (cost > state.mana[state.currentPlayer]) return [];
 
-  if (actionDef.effect === "walk") return walkTargets(state, from, piece, actionDef, cost);
+  if (actionDef.effect === "walk") return walkTargets(state, from, actionDef, cost);
 
   // rally needs special pre-check: target must have a valid pull destination
   const isRally = actionDef.effect === "rally";
@@ -149,6 +134,7 @@ export function getActionTargets(
     if (!isOnBoard(to)) continue;
     if (actionDef.requiresLos && !hasLineOfSight(state, from, to)) continue;
     if (!matchesFilter(state, to, piece, actionDef.targetFilter)) continue;
+    if (actionDef.effect === "scare" && !straightDirection(from, to)) continue;
 
     if (isRally) {
       const pullHex = hexToward(to, from);
@@ -173,66 +159,69 @@ export function getActionTargets(
   return actions;
 }
 
-// --- Data-driven resolution ---
+// --- Data-driven planning ---
 
-export function resolveAction(state: GameState, action: Action, piece: Piece): GameState {
+/**
+ * Turns an action into the effects it pushes onto the Action Stack (in resolution
+ * order), or null if the action is invalid in this state. Nothing is mutated here:
+ * the stack resolver applies the effects.
+ */
+export function planAction(state: GameState, action: Action, piece: Piece): Effect[] | null {
   const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === action.actionId);
-  if (!actionDef) return state;
+  if (!actionDef) return null;
 
+  const from = action.from!;
   const to = action.to;
 
   switch (actionDef.effect) {
     case "kill": {
       const target = pieceAt(state, to);
-      if (!target) return state;
-      return removePiece(state, to);
+      return target ? [kill(target.id)] : null;
     }
 
-    case "lock": {
+    case "scare": {
       const target = pieceAt(state, to);
-      if (!target) return state;
-      return lockPiece(state, target.id, state.turn + 1);
+      const dir = straightDirection(from, to);
+      if (!target || !dir) return null;
+      const dest = add(to, dir);
+      // Crushed against the board edge or a stone: only the target dies
+      if (!isOnBoard(dest) || state.stones.has(key(dest))) return [kill(target.id)];
+      // Crushed into another piece (any owner): both die, target first
+      const blocker = pieceAt(state, dest);
+      if (blocker) return [kill(target.id), kill(blocker.id)];
+      return [arrive(target.id, dest)];
     }
 
     case "swap": {
-      const hex2 = action.to2!;
+      if (!action.to2) return null;
       const piece1 = pieceAt(state, to);
-      const piece2 = pieceAt(state, hex2);
-      if (!piece1 || !piece2) return state;
-      let next = removePiece(state, to);
-      next = removePiece(next, hex2);
-      next = placePiece(next, to, piece2);
-      next = placePiece(next, hex2, piece1);
-      return next;
+      const piece2 = pieceAt(state, action.to2);
+      if (!piece1 || !piece2 || piece1.id === piece2.id) return null;
+      return [swap(piece1.id, piece2.id)];
     }
 
     case "rally": {
       const target = pieceAt(state, to);
-      if (!target) return state;
-      const pullHex = hexToward(to, action.from!);
+      if (!target) return null;
+      const pullHex = hexToward(to, from);
       if (
         !pullHex ||
         !isOnBoard(pullHex) ||
         state.stones.has(key(pullHex)) ||
         state.board.has(key(pullHex))
       )
-        return state;
-      let next = removePiece(state, to);
-      next = placePiece(next, pullHex, target);
-      return next;
+        return null;
+      return [arrive(target.id, pullHex)];
     }
 
     case "walk":
-      // Walk resolution needs board features (trampolines, pickups, crown) owned by game.ts
-      return state;
+      if (state.board.has(key(to))) return null;
+      return [arrive(piece.id, to)];
 
     case "teleport-kill": {
       const target = pieceAt(state, to);
-      if (!target) return state;
-      let next = removePiece(state, action.from!);
-      next = removePiece(next, to);
-      next = placePiece(next, to, piece);
-      return next;
+      if (!target) return null;
+      return [kill(target.id), arrive(piece.id, to)];
     }
   }
 }
@@ -243,7 +232,7 @@ export const ACTION_TARGETS: Record<ActionId, ActionTargetFn> = {
   rally: (state, from, piece) => getActionTargetsById(state, from, piece, "rally"),
   melee: (state, from, piece) => getActionTargetsById(state, from, piece, "melee"),
   swap: (state, from, piece) => getActionTargetsById(state, from, piece, "swap"),
-  lock: (state, from, piece) => getActionTargetsById(state, from, piece, "lock"),
+  scare: (state, from, piece) => getActionTargetsById(state, from, piece, "scare"),
   strike: (state, from, piece) => getActionTargetsById(state, from, piece, "strike"),
   shoot: (state, from, piece) => getActionTargetsById(state, from, piece, "shoot"),
   walk: (state, from, piece) => getActionTargetsById(state, from, piece, "walk"),
@@ -261,32 +250,31 @@ function getActionTargetsById(
   return getActionTargets(state, from, piece, def, used);
 }
 
-export type ActionHandler = (state: GameState, action: Action, piece: Piece) => GameState;
-
-/** Handlers resolved entirely here. Walk is resolved in game.ts (it touches board features). */
-export const ACTION_HANDLERS: Record<Exclude<ActionId, "walk">, ActionHandler> = {
-  rally: resolveAction,
-  melee: resolveAction,
-  swap: resolveAction,
-  lock: resolveAction,
-  strike: resolveAction,
-  shoot: resolveAction,
-};
-
 // --- Helpers ---
 
+/** The neighbor of `from` that is closest to `toward` (exact for straight lines). */
 function hexToward(from: Hex, toward: Hex): Hex | null {
-  const diff = subtract(toward, from);
-  const d = distance(from, toward);
-  if (d === 0) return null;
-  let bestDir = DIRECTIONS[0];
-  let bestDot = -Infinity;
+  if (distance(from, toward) === 0) return null;
+  let best = add(from, DIRECTIONS[0]);
+  let bestDist = distance(best, toward);
   for (const dir of DIRECTIONS) {
-    const dot = dir.q * diff.q + dir.r * diff.r;
-    if (dot > bestDot) {
-      bestDot = dot;
-      bestDir = dir;
+    const candidate = add(from, dir);
+    const d = distance(candidate, toward);
+    if (d < bestDist) {
+      best = candidate;
+      bestDist = d;
     }
   }
-  return add(from, bestDir);
+  return best;
+}
+
+/** The unit direction from `from` to `to` if they lie on one of the 6 hex axes, else null. */
+export function straightDirection(from: Hex, to: Hex): Hex | null {
+  const d = distance(from, to);
+  if (d === 0) return null;
+  const diff = subtract(to, from);
+  for (const dir of DIRECTIONS) {
+    if (diff.q === dir.q * d && diff.r === dir.r * d) return dir;
+  }
+  return null;
 }

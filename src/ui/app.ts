@@ -4,6 +4,7 @@ import {
   applyAction,
   exhaustCost,
   hasAnyLegalAction,
+  CROWN,
 } from "../engine/game";
 import type { Action } from "../engine/game";
 import { GameState } from "../engine/state";
@@ -30,31 +31,32 @@ function describeAction(before: GameState, after: GameState, action: Action): st
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.actionId === "walk") {
-    if (after.winner === p) return `${who} ${pieceIcon} reached the center — Crown victory! 👑`;
-    return `${who} ${pieceIcon} walked`;
+  if (after.winner !== null) {
+    const winner = `<span style="color:${PLAYER_COLOR[after.winner]}">${PLAYER_LABEL[after.winner]}</span>`;
+    return winKind(after) === "crown"
+      ? `${winner} king reached the center — Crown victory! 👑`
+      : `${winner} wins — Regicide! ⚔️`;
   }
 
-  // Any other action
-  if (after.winner === p) return `${who} ${pieceIcon} killed the enemy king — Regicide! ⚔️`;
-
+  if (action.actionId === "walk") return `${who} ${pieceIcon} walked`;
   const actionName = action.actionId ?? "action";
   return `${who} ${pieceIcon} used ${actionName}`;
 }
 
+// A winner's king standing on the Crown means Crown victory; otherwise it was Regicide.
+function winKind(after: GameState): "crown" | "regicide" {
+  const crownPiece = after.board.get(`${CROWN.q},${CROWN.r}`);
+  return crownPiece?.role === "king" && crownPiece.owner === after.winner ? "crown" : "regicide";
+}
+
 function describeCompact(before: GameState, after: GameState, action: Action): string {
-  const p = before.currentPlayer;
   if (action.kind === "end-turn") return "— end turn";
 
   const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
   const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
 
-  if (action.actionId === "walk") {
-    if (after.winner === p) return `${pieceIcon} crown! 👑`;
-    return `${pieceIcon} walked`;
-  }
-
-  if (after.winner === p) return `${pieceIcon} regicide! ⚔️`;
+  if (after.winner !== null) return winKind(after) === "crown" ? "👑 crown!" : "⚔️ regicide!";
+  if (action.actionId === "walk") return `${pieceIcon} walked`;
   return `${pieceIcon} ${action.actionId ?? ""}`;
 }
 

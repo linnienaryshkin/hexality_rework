@@ -2,13 +2,13 @@ import { Hex, toPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
 import {
   boardHexes,
+  applyAction,
   LegalAction,
   CROWN,
   TRAMPOLINE_PAIRS,
   TRAMPOLINE_LANDING_KEYS,
 } from "../engine/game";
 import { PieceType, PlayerId, PIECE_DEFS, ACTION_LABELS } from "../engine/pieces";
-import { isLocked } from "../engine/state";
 import { previewAction } from "./input";
 
 const HEX_SIZE = 36;
@@ -313,10 +313,8 @@ export function renderBoard(
         g.setAttribute("data-hex", hKey);
       }
       updateUsedBadge(g, timesUsed);
-      updateStatusBadge(g, state, piece);
     } else {
       const g = buildPieceEl(piece.type, piece.owner, piece.id, hKey, cx, cy, timesUsed);
-      updateStatusBadge(g, state, piece);
       pieceLayer!.appendChild(g);
       pieceEls.set(piece.id, g);
     }
@@ -353,11 +351,120 @@ export function renderBoard(
     }
   }
 
+  // Forced-move outcome (where the target will flee / be pulled, and who dies)
+  if (preview && (preview.actionId === "scare" || preview.actionId === "rally")) {
+    drawForcedMovePreview(state, preview, ox, oy);
+  }
+
   // Action label (name + mana cost) over the hex a click would act on
   if (preview) {
     const { x, y } = toPixel(preview.to, HEX_SIZE);
     ghostLayer!.appendChild(buildActionLabel(preview, x + ox, y + oy));
   }
+}
+
+/**
+ * Dry-runs the previewed action and diffs the boards: every other piece that would
+ * end up on a different hex gets a translucent copy + an arrow, every piece that
+ * would die gets a red cross. Reflects crushes and trampoline chains exactly,
+ * because it uses the real engine.
+ */
+function drawForcedMovePreview(state: GameState, action: LegalAction, ox: number, oy: number) {
+  const after = applyAction(state, {
+    kind: "action",
+    from: action.from,
+    to: action.to,
+    actionId: action.actionId,
+  });
+
+  const afterPos = new Map<string, string>();
+  for (const [k, p] of after.board) afterPos.set(p.id, k);
+
+  const casterId = state.board.get(key(action.from))?.id;
+  const center = (hKey: string) => {
+    const [q, r] = hKey.split(",").map(Number);
+    const { x, y } = toPixel({ q, r }, HEX_SIZE);
+    return { x: x + ox, y: y + oy };
+  };
+
+  for (const [fromKey, piece] of state.board) {
+    if (piece.id === casterId) continue;
+    const toKey = afterPos.get(piece.id);
+    const color = PREVIEW_STROKE[action.overlay];
+
+    if (toKey === undefined) {
+      const c = center(fromKey);
+      ghostLayer!.appendChild(buildCross(c.x, c.y));
+    } else if (toKey !== fromKey) {
+      const a = center(fromKey);
+      const b = center(toKey);
+      ghostLayer!.appendChild(buildArrow(a.x, a.y, b.x, b.y, color));
+      const g = buildPieceEl(piece.type, piece.owner, "__flee__", toKey, b.x, b.y, 0);
+      g.style.opacity = "0.55";
+      ghostLayer!.appendChild(g);
+    }
+  }
+}
+
+function buildArrow(x1: number, y1: number, x2: number, y2: number, color: string): SVGGElement {
+  const g = createSVGEl("g");
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return g;
+  const ux = dx / len;
+  const uy = dy / len;
+  // Stop short of the destination so the arrowhead sits on the hex edge
+  const inset = HEX_SIZE * 0.55;
+  const ex = x2 - ux * inset;
+  const ey = y2 - uy * inset;
+
+  const line = createSVGEl("line");
+  line.setAttribute("x1", String(x1));
+  line.setAttribute("y1", String(y1));
+  line.setAttribute("x2", String(ex));
+  line.setAttribute("y2", String(ey));
+  line.setAttribute("stroke", color);
+  line.setAttribute("stroke-width", "3");
+  line.setAttribute("stroke-linecap", "round");
+  line.setAttribute("stroke-dasharray", "5 4");
+  g.appendChild(line);
+
+  const head = HEX_SIZE * 0.3;
+  const px = -uy;
+  const py = ux;
+  const tri = createSVGEl("polygon");
+  tri.setAttribute(
+    "points",
+    [
+      `${ex + ux * head},${ey + uy * head}`,
+      `${ex + px * head * 0.6},${ey + py * head * 0.6}`,
+      `${ex - px * head * 0.6},${ey - py * head * 0.6}`,
+    ].join(" ")
+  );
+  tri.setAttribute("fill", color);
+  g.appendChild(tri);
+  return g;
+}
+
+function buildCross(cx: number, cy: number): SVGGElement {
+  const g = createSVGEl("g");
+  const d = HEX_SIZE * 0.45;
+  for (const [x1, y1, x2, y2] of [
+    [-d, -d, d, d],
+    [-d, d, d, -d],
+  ]) {
+    const l = createSVGEl("line");
+    l.setAttribute("x1", String(cx + x1));
+    l.setAttribute("y1", String(cy + y1));
+    l.setAttribute("x2", String(cx + x2));
+    l.setAttribute("y2", String(cy + y2));
+    l.setAttribute("stroke", "#ff3b3b");
+    l.setAttribute("stroke-width", "4");
+    l.setAttribute("stroke-linecap", "round");
+    g.appendChild(l);
+  }
+  return g;
 }
 
 function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElement {
@@ -393,30 +500,6 @@ function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElem
   return g;
 }
 
-// --- Status badges ---
-
-function updateStatusBadge(g: SVGGElement, state: GameState, piece: { id: string }) {
-  let badge = g.querySelector("[data-status]") as SVGTextElement | null;
-  const locked = isLocked(state, piece.id);
-
-  if (!locked) {
-    badge?.remove();
-    return;
-  }
-
-  if (!badge) {
-    badge = createSVGEl("text") as SVGTextElement;
-    badge.setAttribute("data-status", "1");
-    badge.setAttribute("x", String(-HEX_SIZE * 0.4));
-    badge.setAttribute("y", String(-HEX_SIZE * 0.28));
-    badge.setAttribute("text-anchor", "middle");
-    badge.setAttribute("font-size", "10");
-    g.appendChild(badge);
-  }
-
-  badge.textContent = "🔒";
-}
-
 // --- Exhaustion badge ---
 
 function updateUsedBadge(g: SVGGElement, timesUsed: number) {
@@ -449,9 +532,7 @@ function animateWalk(g: SVGGElement, toCx: number, toCy: number) {
 }
 
 function flashAttack(g: SVGGElement) {
-  const emoji = g.querySelector(
-    "text:not([data-badge]):not([data-status])"
-  ) as SVGTextElement | null;
+  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
   if (!emoji) return;
   const orig = emoji.getAttribute("fill") ?? "";
   emoji.setAttribute("fill", "#ff4444");
@@ -459,9 +540,7 @@ function flashAttack(g: SVGGElement) {
 }
 
 function flashDeath(g: SVGGElement, onDone: () => void) {
-  const emoji = g.querySelector(
-    "text:not([data-badge]):not([data-status])"
-  ) as SVGTextElement | null;
+  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
   if (emoji) emoji.setAttribute("fill", "#ff2222");
   g.style.transition = "transform 120ms ease-out";
   const cur = getCurrentTranslate(g);

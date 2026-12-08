@@ -10,16 +10,11 @@ import {
   PawnType,
   HERO_TYPES,
 } from "./pieces";
-import {
-  GameState,
-  pieceAt,
-  placePiece,
-  removePiece,
-  spendMana,
-  recordExhaustion,
-  exhaustCount,
-} from "./state";
-import { ACTION_TARGETS, ACTION_HANDLERS } from "./actions";
+import { GameState, pieceAt, placePiece, spendMana, recordExhaustion, exhaustCount } from "./state";
+import { ACTION_TARGETS, planAction } from "./actions";
+import { boardHexes, makeStones, SPECIAL_HEX_KEYS } from "./map";
+import { resolveStack } from "./stack";
+import type { Effect } from "./stack";
 
 export type ActionKind = "action" | "end-turn";
 
@@ -46,67 +41,11 @@ export function actionAt(actions: LegalAction[], h: Hex): LegalAction | null {
 
 // --- Board ---
 
-const BOARD_RADIUS = 4;
-const CROWN = hex(0, 0);
-
-export { CROWN };
-
-export function boardHexes(): Hex[] {
-  const results: Hex[] = [];
-  for (let q = -BOARD_RADIUS; q <= BOARD_RADIUS; q++) {
-    for (let r = -BOARD_RADIUS; r <= BOARD_RADIUS; r++) {
-      if (Math.abs(q + r) <= BOARD_RADIUS) results.push(hex(q, r));
-    }
-  }
-  return results;
-}
-
-export function isOnBoard(h: Hex): boolean {
-  return (
-    Math.abs(h.q) <= BOARD_RADIUS &&
-    Math.abs(h.r) <= BOARD_RADIUS &&
-    Math.abs(h.q + h.r) <= BOARD_RADIUS
-  );
-}
-
-// Symmetric stone pairs
-const STONE_HEXES: Hex[] = [
-  hex(-2, 0),
-  hex(2, 0),
-  hex(-1, 2),
-  hex(1, -2),
-  hex(2, -4),
-  hex(-2, 4),
-  hex(0, 2),
-  hex(0, -2),
-];
-
-// Trampoline pairs: [launch hex, landing hex] — stepping on launch teleports piece to landing
-// Two symmetric trampolines, each with their own independent landing hex nearby
-export const TRAMPOLINE_PAIRS: [Hex, Hex][] = [
-  [hex(-3, 1), hex(0, 1)],
-  [hex(3, -1), hex(0, -1)],
-];
-
-const TRAMPOLINE_SOURCES = new Map<string, Hex>(
-  TRAMPOLINE_PAIRS.map(([src, dst]) => [key(src), dst])
-);
-
-export const TRAMPOLINE_LANDING_KEYS = new Set(TRAMPOLINE_PAIRS.map(([, dst]) => key(dst)));
+export { CROWN, boardHexes, isOnBoard, TRAMPOLINE_PAIRS, TRAMPOLINE_LANDING_KEYS } from "./map";
+export type { Effect } from "./stack";
 
 const MANA_PICKUP_SPAWN_BASE = 0.25;
 const MANA_PICKUP_SPAWN_INCREMENT = 0.25;
-
-// All special hex keys — used to filter valid ManaPickup spawn locations
-const SPECIAL_HEX_KEYS = new Set<string>([
-  ...STONE_HEXES.map(key),
-  key(CROWN),
-  ...TRAMPOLINE_PAIRS.flatMap(([src, dst]) => [key(src), key(dst)]),
-]);
-
-function makeStones(): Set<string> {
-  return new Set(STONE_HEXES.map(key));
-}
 
 // --- Army ---
 
@@ -203,7 +142,6 @@ export function createInitialState(): GameState {
     mana: [1, 1],
     maxMana: [1, 1],
     exhaustion: new Map(),
-    lockedUntilTurn: new Map(),
     turn: 0,
     currentPlayer: 0,
     winner: null,
@@ -266,69 +204,37 @@ export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
 // --- Apply action ---
 
 export function applyAction(state: GameState, action: Action): GameState {
-  if (action.kind === "end-turn") return endTurn(state);
+  return applyActionWithEvents(state, action).state;
+}
+
+/**
+ * Like applyAction, but also returns the effects the Action Stack applied, in order
+ * (e.g. for the UI to animate a chain). Invalid actions return the state unchanged
+ * and spend nothing.
+ */
+export function applyActionWithEvents(
+  state: GameState,
+  action: Action
+): { state: GameState; events: Effect[] } {
+  if (action.kind === "end-turn") return { state: endTurn(state), events: [] };
 
   const from = action.from!;
   const piece = pieceAt(state, from);
-  if (!piece) return state;
+  if (!piece) return { state, events: [] };
 
   const actionId = action.actionId!;
   const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === actionId);
-  if (!actionDef) return state;
+  if (!actionDef) return { state, events: [] };
 
   const cost = exhaustCost(actionDef.cost, exhaustCount(state, piece.id));
-  if (state.mana[state.currentPlayer] < cost) return state;
+  if (state.mana[state.currentPlayer] < cost) return { state, events: [] };
+
+  const effects = planAction(state, action, piece);
+  if (!effects) return { state, events: [] };
 
   let next = spendMana(state, cost);
   next = recordExhaustion(next, piece.id, actionId);
-
-  next =
-    actionId === "walk"
-      ? resolveWalk(next, from, action.to, piece)
-      : ACTION_HANDLERS[actionId](next, action, piece);
-
-  // Check regicide: if any king was killed
-  return checkRegicide(next);
-}
-
-function resolveWalk(state: GameState, from: Hex, to: Hex, piece: Piece): GameState {
-  let next = removePiece(state, from);
-
-  // Trampoline: forced jump to landing hex, kills any occupant there
-  const trampolineDest = TRAMPOLINE_SOURCES.get(key(to));
-  if (trampolineDest) {
-    next = removePiece(next, trampolineDest);
-    return placePiece(next, trampolineDest, piece);
-  }
-
-  next = placePiece(next, to, piece);
-
-  // ManaPickup: collect if landing on pickup hex
-  if (next.manaPickup === key(to)) {
-    const mana = [...next.mana] as [number, number];
-    mana[piece.owner] = Math.min(next.maxMana[piece.owner], mana[piece.owner] + 3);
-    next = { ...next, mana, manaPickup: null, manaPickupCooldown: 3, manaPickupDrought: 0 };
-  }
-
-  // Crown win: king reaches crown hex
-  if (piece.role === "king" && equals(to, CROWN)) {
-    next = { ...next, winner: piece.owner };
-  }
-
-  return next;
-}
-
-function checkRegicide(state: GameState): GameState {
-  // If a king is missing from the board, the other player wins
-  let p0King = false;
-  let p1King = false;
-  for (const [, piece] of state.board) {
-    if (piece.role === "king" && piece.owner === 0) p0King = true;
-    if (piece.role === "king" && piece.owner === 1) p1King = true;
-  }
-  if (!p0King) return { ...state, winner: 1 };
-  if (!p1King) return { ...state, winner: 0 };
-  return state;
+  return resolveStack(next, effects);
 }
 
 export function endTurn(state: GameState): GameState {
