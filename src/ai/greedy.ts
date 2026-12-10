@@ -1,9 +1,9 @@
-import { hex, distance } from "../engine/hex";
+import { distance } from "../engine/hex";
 import type { Hex } from "../engine/hex";
 import type { PlayerId } from "../engine/pieces";
 import type { GameState } from "../engine/state";
-import { getLegalActions, applyAction, endTurn, CROWN } from "../engine/game";
-import type { Action, LegalAction } from "../engine/game";
+import { getLegalActions, applyAction, act, endTurn, CROWN } from "../engine/game";
+import type { LegalAction, PlayerAction } from "../engine/game";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -16,7 +16,7 @@ const PIECE_VALUE = 300;
 const KING_SAFETY = 150;
 
 function findKingHex(state: GameState, owner: PlayerId): Hex | null {
-  for (const [k, piece] of state.board) {
+  for (const [k, piece] of state.board.pieces) {
     if (piece.role === "king" && piece.owner === owner) {
       const [q, r] = k.split(",").map(Number);
       return { q, r };
@@ -26,8 +26,8 @@ function findKingHex(state: GameState, owner: PlayerId): Hex | null {
 }
 
 function evaluate(state: GameState, aiPlayer: PlayerId): number {
-  if (state.winner === aiPlayer) return WIN_SCORE;
-  if (state.winner !== null) return -WIN_SCORE;
+  if (state.meta.winner === aiPlayer) return WIN_SCORE;
+  if (state.meta.winner !== null) return -WIN_SCORE;
 
   let score = 0;
   const opponent = (1 - aiPlayer) as PlayerId;
@@ -49,7 +49,7 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
   let myPieces = 0;
   let enemyPieces = 0;
 
-  for (const [k, piece] of state.board) {
+  for (const [k, piece] of state.board.pieces) {
     const [q, r] = k.split(",").map(Number);
     const h = { q, r };
 
@@ -80,7 +80,7 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
 
 function orderedActions(state: GameState): LegalAction[] {
   const actions: LegalAction[] = [];
-  for (const [k] of state.board) {
+  for (const [k] of state.board.pieces) {
     const [q, r] = k.split(",").map(Number);
     actions.push(...getLegalActions(state, { q, r }));
   }
@@ -101,41 +101,31 @@ function minimax(
   beta: number,
   maximizing: boolean
 ): number {
-  if (state.winner !== null || depth === 0) return evaluate(state, aiPlayer);
+  if (state.meta.winner !== null || depth === 0) return evaluate(state, aiPlayer);
 
   const actions = orderedActions(state);
 
   if (maximizing) {
-    const afterEndTurn = endTurn(state);
+    const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
     let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, false);
     alpha = Math.max(alpha, best);
 
     for (const action of actions) {
       if (alpha >= beta) break;
-      const next = applyAction(state, {
-        kind: "action",
-        from: action.from,
-        to: action.to,
-        actionId: action.actionId,
-      });
+      const next = applyAction(state, act(action.actionId, action.from, action.to));
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, true);
       best = Math.max(best, score);
       alpha = Math.max(alpha, best);
     }
     return best;
   } else {
-    const afterEndTurn = endTurn(state);
+    const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
     let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, true);
     beta = Math.min(beta, best);
 
     for (const action of actions) {
       if (alpha >= beta) break;
-      const next = applyAction(state, {
-        kind: "action",
-        from: action.from,
-        to: action.to,
-        actionId: action.actionId,
-      });
+      const next = applyAction(state, act(action.actionId, action.from, action.to));
       const score = minimax(next, aiPlayer, depth - 1, alpha, beta, false);
       best = Math.min(best, score);
       beta = Math.min(beta, best);
@@ -144,21 +134,27 @@ function minimax(
   }
 }
 
-export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Difficulty): Action {
+export function pickAction(
+  state: GameState,
+  aiPlayer: PlayerId,
+  difficulty: Difficulty
+): PlayerAction {
   const depth = DEPTH[difficulty];
   const actions = orderedActions(state);
 
-  const endTurnScore = minimax(endTurn(state), aiPlayer, depth - 1, -Infinity, Infinity, false);
+  const endTurnScore = minimax(
+    applyAction(state, endTurn(state.meta.currentPlayer)),
+    aiPlayer,
+    depth - 1,
+    -Infinity,
+    Infinity,
+    false
+  );
   let bestScore = endTurnScore;
   let bestAction: LegalAction | null = null;
 
   for (const action of actions) {
-    const next = applyAction(state, {
-      kind: "action",
-      from: action.from,
-      to: action.to,
-      actionId: action.actionId,
-    });
+    const next = applyAction(state, act(action.actionId, action.from, action.to));
     const score = minimax(next, aiPlayer, depth - 1, -Infinity, Infinity, true);
     if (score > bestScore) {
       bestScore = score;
@@ -166,11 +162,6 @@ export function pickAction(state: GameState, aiPlayer: PlayerId, difficulty: Dif
     }
   }
 
-  if (!bestAction) return { kind: "end-turn", to: hex(0, 0) };
-  return {
-    kind: "action",
-    from: bestAction.from,
-    to: bestAction.to,
-    actionId: bestAction.actionId,
-  };
+  if (!bestAction) return endTurn(aiPlayer);
+  return act(bestAction.actionId, bestAction.from, bestAction.to);
 }

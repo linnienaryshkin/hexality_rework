@@ -4,33 +4,24 @@ import {
   PieceType,
   PlayerId,
   PIECE_DEFS,
-  ActionId,
   KingType,
   HeroType,
   PawnType,
   HERO_TYPES,
 } from "./pieces";
-import { GameState, pieceAt, placePiece, spendMana, recordExhaustion, exhaustCount } from "./state";
-import { ACTION_TARGETS, planAction } from "./actions";
+import { GameState, createMeta, emptyBoard, pieceAt } from "./state";
+import { targetsOf } from "./actions";
+import type { Aimed } from "./actions";
 import { boardHexes, makeStones, SPECIAL_HEX_KEYS } from "./board";
-import { resolveStack } from "./log";
-import type { Effect } from "./log";
-
-export type ActionKind = "action" | "end-turn";
-
-export interface Action {
-  kind: ActionKind;
-  from?: Hex;
-  to: Hex;
-  actionId?: ActionId;
-  to2?: Hex;
-}
+import { endTurn as endTurnAction, place } from "./log";
+import type { Action, PlayerAction } from "./log";
+import { drain, enqueue, submit } from "./engine";
 
 export interface LegalAction {
   from: Hex;
   to: Hex;
   cost: number;
-  actionId: ActionId;
+  actionId: Aimed["id"];
   overlay: "walk" | "attack" | "support" | "hextype";
 }
 
@@ -42,7 +33,12 @@ export function actionAt(actions: LegalAction[], h: Hex): LegalAction | null {
 // --- Board ---
 
 export { CROWN, boardHexes, isOnBoard, TRAMPOLINE_PAIRS, TRAMPOLINE_LANDING_KEYS } from "./board";
-export type { Effect } from "./log";
+export { act, endTurn, read } from "./log";
+export type { Action, PlayerAction } from "./log";
+export { step, drain, replay, hasPending } from "./engine";
+export type { StepResult } from "./engine";
+export { exhaustCost } from "./state";
+export { ACTIONS } from "./actions";
 
 const MANA_PICKUP_SPAWN_BASE = 0.25;
 const MANA_PICKUP_SPAWN_INCREMENT = 0.25;
@@ -134,44 +130,30 @@ const PLAYER_1_POSITIONS: Hex[] = [
   hex(2, -4), // unit 6
 ];
 
+/** Builds a new game. The army setup is the start of the log: one `place` Action per piece. */
 export function createInitialState(): GameState {
-  const stones = makeStones();
-  let state: GameState = {
-    board: new Map(),
-    stones,
-    mana: [1, 1],
-    maxMana: [1, 1],
-    exhaustion: new Map(),
-    turn: 0,
-    currentPlayer: 0,
-    winner: null,
-    manaPickup: null,
-    manaPickupCooldown: 3,
-    manaPickupDrought: 0,
-  };
-
   const [army0, army1] = buildArmies();
+  const setup: Action[] = [];
 
-  // Player 0
-  state = placePiece(state, PLAYER_0_POSITIONS[0], makePiece(army0.king, 0, 0));
-  for (let i = 0; i < army0.units.length; i++) {
-    state = placePiece(state, PLAYER_0_POSITIONS[i + 1], makePiece(army0.units[i], 0, i));
-  }
+  const draft = (army: ArmyResult, owner: PlayerId, positions: Hex[]) => {
+    setup.push(place(makePiece(army.king, owner, 0), positions[0]));
+    army.units.forEach((type, i) => {
+      setup.push(place(makePiece(type, owner, i), positions[i + 1]));
+    });
+  };
+  draft(army0, 0, PLAYER_0_POSITIONS);
+  draft(army1, 1, PLAYER_1_POSITIONS);
 
-  // Player 1
-  state = placePiece(state, PLAYER_1_POSITIONS[0], makePiece(army1.king, 1, 0));
-  for (let i = 0; i < army1.units.length; i++) {
-    state = placePiece(state, PLAYER_1_POSITIONS[i + 1], makePiece(army1.units[i], 1, i));
-  }
-
-  return state;
+  const empty: GameState = {
+    board: emptyBoard(makeStones()),
+    meta: createMeta(),
+    log: [],
+    processed: 0,
+  };
+  return enqueue(empty, ...setup);
 }
 
 // --- Legal actions ---
-
-export function exhaustCost(base: number, exhausted: number): number {
-  return base * (exhausted + 1);
-}
 
 /**
  * Legal actions for the piece on `from`, at most one per target hex.
@@ -179,8 +161,8 @@ export function exhaustCost(base: number, exhausted: number): number {
  * once an action claims a hex, later actions skip it.
  */
 export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
-  const piece = pieceAt(state, from);
-  if (!piece || piece.owner !== state.currentPlayer) return [];
+  const piece = pieceAt(state.board, from);
+  if (!piece || piece.owner !== state.meta.currentPlayer) return [];
 
   const def = PIECE_DEFS[piece.type];
   const actions: LegalAction[] = [];
@@ -194,105 +176,53 @@ export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
     }
   };
 
-  for (const actionDef of def.actions) {
-    claim(ACTION_TARGETS[actionDef.id](state, from, piece));
-  }
+  for (const id of def.actions) claim(targetsOf(state, from, piece, id));
 
   return actions;
 }
 
-// --- Apply action ---
+// --- Player input ---
 
-export function applyAction(state: GameState, action: Action): GameState {
-  return applyActionWithEvents(state, action).state;
+/**
+ * Writes a player Action and processes it. Invalid or stale input returns the state
+ * unchanged (nothing is written or paid). Follow-ups it causes are processed too;
+ * use `submit` + `step` instead to play them one at a time (UI).
+ */
+export function applyAction(state: GameState, action: PlayerAction): GameState {
+  return drain(submitAction(state, action));
 }
 
 /**
- * Like applyAction, but also returns the effects the Action Log applied, in order
- * (e.g. for the UI to animate a chain). Invalid actions return the state unchanged
- * and spend nothing.
+ * Writes a player Action and processes just that entry. Its follow-ups stay pending in the
+ * log for `step`/`drain`. Returns `state` itself if the input was rejected.
  */
-export function applyActionWithEvents(
-  state: GameState,
-  action: Action
-): { state: GameState; events: Effect[] } {
-  if (action.kind === "end-turn") return { state: endTurn(state), events: [] };
-
-  const from = action.from!;
-  const piece = pieceAt(state, from);
-  if (!piece) return { state, events: [] };
-
-  const actionId = action.actionId!;
-  const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === actionId);
-  if (!actionDef) return { state, events: [] };
-
-  const cost = exhaustCost(actionDef.cost, exhaustCount(state, piece.id));
-  if (state.mana[state.currentPlayer] < cost) return { state, events: [] };
-
-  const effects = planAction(state, action, piece);
-  if (!effects) return { state, events: [] };
-
-  let next = spendMana(state, cost);
-  next = recordExhaustion(next, piece.id, actionId);
-  return resolveStack(next, effects);
+export function submitAction(state: GameState, action: PlayerAction): GameState {
+  const prepared =
+    action.id === "endTurn" && action.spawn === undefined ? withSpawnRoll(state, action) : action;
+  return submit(state, prepared) ?? state;
 }
 
-export function endTurn(state: GameState): GameState {
-  const next: PlayerId = state.currentPlayer === 0 ? 1 : 0;
-  const turn = state.turn + 1;
-  const maxMana = [...state.maxMana] as [number, number];
-  maxMana[next] = Math.min(6, maxMana[next] + 1);
-  const mana = [...state.mana] as [number, number];
-  mana[next] = maxMana[next];
-
-  let manaPickup = state.manaPickup;
-  let manaPickupCooldown = state.manaPickupCooldown;
-  let manaPickupDrought = state.manaPickupDrought;
-
-  if (manaPickup === null) {
-    if (manaPickupCooldown > 0) {
-      manaPickupCooldown -= 1;
-    } else {
-      const spawnChance = MANA_PICKUP_SPAWN_BASE + MANA_PICKUP_SPAWN_INCREMENT * manaPickupDrought;
-      if (Math.random() < spawnChance) {
-        const spawnHex = randomEmptyNonSpecialHex({ ...state, mana, maxMana });
-        if (spawnHex) {
-          manaPickup = spawnHex;
-          manaPickupDrought = 0;
-        } else {
-          manaPickupDrought += 1;
-        }
-      } else {
-        manaPickupDrought += 1;
-      }
-    }
-  }
-
-  return {
-    ...state,
-    currentPlayer: next,
-    turn,
-    mana,
-    maxMana,
-    exhaustion: new Map(),
-    manaPickup,
-    manaPickupCooldown,
-    manaPickupDrought,
-  };
+/** Rolls the pickup spawn for an end turn (the only randomness; the hex goes into the log). */
+function withSpawnRoll(state: GameState, action: PlayerAction): PlayerAction {
+  const m = state.meta;
+  if (action.id !== "endTurn" || state.board.pickup !== null || m.pickupCooldown > 0) return action;
+  const chance = MANA_PICKUP_SPAWN_BASE + MANA_PICKUP_SPAWN_INCREMENT * m.pickupDrought;
+  const spawn = Math.random() < chance ? randomEmptyNonSpecialHex(state) : null;
+  return spawn ? endTurnAction(action.player, spawn) : action;
 }
 
-function randomEmptyNonSpecialHex(state: GameState): string | null {
+function randomEmptyNonSpecialHex(state: GameState): Hex | null {
   const candidates = boardHexes().filter((h) => {
     const k = key(h);
-    return !SPECIAL_HEX_KEYS.has(k) && !state.board.has(k);
+    return !SPECIAL_HEX_KEYS.has(k) && !state.board.pieces.has(k);
   });
   if (candidates.length === 0) return null;
-  return key(candidates[Math.floor(Math.random() * candidates.length)]);
+  return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
 export function hasAnyLegalAction(state: GameState): boolean {
-  for (const [k, piece] of state.board) {
-    if (piece.owner !== state.currentPlayer) continue;
+  for (const [k, piece] of state.board.pieces) {
+    if (piece.owner !== state.meta.currentPlayer) continue;
     const [q, r] = k.split(",").map(Number);
     if (getLegalActions(state, { q, r }).length > 0) return true;
   }

@@ -1,74 +1,49 @@
 import {
+  ACTIONS,
   createInitialState,
   endTurn,
-  applyAction,
   exhaustCost,
   hasAnyLegalAction,
-  CROWN,
 } from "../engine/game";
-import type { Action } from "../engine/game";
-import { GameState } from "../engine/state";
+import type { PlayerAction } from "../engine/game";
+import type { GameState } from "../engine/state";
 import { PIECE_DEFS, OverlayKind } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, previewAction, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
 import { playWalk, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
+import {
+  PLAYER_LABEL,
+  PLAYER_COLOR,
+  describeEndTurn,
+  describeFrame,
+  describeWin,
+} from "./describe";
+import { framesFor } from "./playback";
+import type { Frame } from "./playback";
+import type { LogLine } from "./describe";
 
-const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
-const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
 const MAX_MANA = 6;
 const LOG_STRIP_LINES = 5;
 const TOTAL_TIME_MS = 5 * 60 * 1000;
 const URGENT_SECONDS = 3;
-
-function describeAction(before: GameState, after: GameState, action: Action): string {
-  const p = before.currentPlayer;
-  const color = PLAYER_COLOR[p];
-  const who = `<span style="color:${color}">${PLAYER_LABEL[p]}</span>`;
-
-  if (action.kind === "end-turn") return `${who} ended their turn`;
-
-  const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
-  const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
-
-  if (after.winner !== null) {
-    const winner = `<span style="color:${PLAYER_COLOR[after.winner]}">${PLAYER_LABEL[after.winner]}</span>`;
-    return winKind(after) === "crown"
-      ? `${winner} king reached the center — Crown victory! 👑`
-      : `${winner} wins — Regicide! ⚔️`;
-  }
-
-  if (action.actionId === "walk") return `${who} ${pieceIcon} walked`;
-  const actionName = action.actionId ?? "action";
-  return `${who} ${pieceIcon} used ${actionName}`;
-}
-
-// A winner's king standing on the Crown means Crown victory; otherwise it was Regicide.
-function winKind(after: GameState): "crown" | "regicide" {
-  const crownPiece = after.board.get(`${CROWN.q},${CROWN.r}`);
-  return crownPiece?.role === "king" && crownPiece.owner === after.winner ? "crown" : "regicide";
-}
-
-function describeCompact(before: GameState, after: GameState, action: Action): string {
-  if (action.kind === "end-turn") return "— end turn";
-
-  const fromPiece = before.board.get(`${action.from!.q},${action.from!.r}`);
-  const pieceIcon = fromPiece ? PIECE_DEFS[fromPiece.type].emoji : "?";
-
-  if (after.winner !== null) return winKind(after) === "crown" ? "👑 crown!" : "⚔️ regicide!";
-  if (action.actionId === "walk") return `${pieceIcon} walked`;
-  return `${pieceIcon} ${action.actionId ?? ""}`;
-}
+/** How long each Action of a chain is on screen before the next one plays. */
+const STEP_MS = 320;
+const LAST_STEP_MS = 220;
 
 // Per-player AI flags and difficulty
 const aiEnabled: [boolean, boolean] = [false, true];
 const aiDifficulty: [Difficulty, Difficulty] = ["medium", "medium"];
 
+/** The authoritative state: always the result of every command so far, already resolved. */
 let gameState: GameState = createInitialState();
+/** What is on screen. Trails `gameState` while a chain of Actions is animating. */
+let shown: GameState = gameState;
 let inputState: InputState = createInputState();
-let prevState: GameState | undefined;
-let lastAction: Action | null = null;
 let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
+
+let playbackTimer: ReturnType<typeof setTimeout> | null = null;
+let playing = false;
 
 let playerTimeMs: [number, number] = [TOTAL_TIME_MS, TOTAL_TIME_MS];
 let clockInterval: ReturnType<typeof setInterval> | null = null;
@@ -88,23 +63,24 @@ function startChessClock() {
     const now = performance.now();
     const elapsed = now - lastTickTime;
     lastTickTime = now;
-    const p = gameState.currentPlayer;
+    const p = gameState.meta.currentPlayer;
     playerTimeMs[p] = Math.max(0, playerTimeMs[p] - elapsed);
     renderStrips();
     if (playerTimeMs[p] <= 0) {
       stopChessClock();
       clearAutoEndTimer();
+      cancelPlayback();
       const winner = (p === 0 ? 1 : 0) as 0 | 1;
-      gameState = { ...gameState, winner };
+      gameState = { ...gameState, meta: { ...gameState.meta, winner } };
+      shown = gameState;
       playWin();
       render();
       renderStrips();
-      appendLog(
-        `<span style="color:${PLAYER_COLOR[winner]}">${PLAYER_LABEL[winner]}</span> wins — opponent ran out of time!`,
-        "⏱ time out",
-        undefined,
-        true
-      );
+      appendLog({
+        html: `<span style="color:${PLAYER_COLOR[winner]}">${PLAYER_LABEL[winner]}</span> wins — opponent ran out of time!`,
+        compact: "⏱ time out",
+        event: true,
+      });
     }
   }, 100);
 }
@@ -146,22 +122,17 @@ function scheduleAIStep() {
   if (aiThinkTimer) return;
   aiThinkTimer = setTimeout(() => {
     aiThinkTimer = null;
-    const p = gameState.currentPlayer;
-    if (!aiEnabled[p] || gameState.winner !== null) return;
+    const p = gameState.meta.currentPlayer;
+    if (!aiEnabled[p] || gameState.meta.winner !== null || playing) return;
 
-    const action = pickAction(gameState, p, aiDifficulty[p]);
-    lastAction = action;
-    onChange(applyAction(gameState, action), createInputState());
-    if (action.kind !== "end-turn" && gameState.winner === null) {
-      scheduleAIStep();
-    }
+    runAction(pickAction(gameState, p, aiDifficulty[p]), createInputState());
   }, 450);
 }
 
 function doEndTurn() {
+  if (playing || gameState.meta.winner !== null) return;
   clearAutoEndTimer();
-  lastAction = { kind: "end-turn", to: { q: 0, r: 0 } };
-  onChange(endTurn(gameState), createInputState());
+  runAction(endTurn(gameState.meta.currentPlayer), createInputState());
 }
 
 function disarmOnAction() {
@@ -176,81 +147,151 @@ function getInput() {
   return inputState;
 }
 
-function onChange(newGame: GameState, newInput: InputState, gameChanged = true, action?: Action) {
-  if (action) lastAction = action;
-  prevState = gameState;
-  gameState = newGame;
+// --- Player Actions and playback ---
+
+/**
+ * Applies a player Action through the engine. The engine resolves the whole chain at once;
+ * the new state is authoritative immediately, and the UI then plays back the Actions the
+ * log gained (animation, sound, log line), derived with `framesSince`.
+ */
+function runAction(action: PlayerAction, newInput: InputState) {
+  if (playing) return;
+  const before = gameState;
+  const { state, frames } = framesFor(before, action);
+
+  inputState = newInput;
+  if (state === before) {
+    render();
+    return;
+  }
+
+  gameState = state;
+  disarmOnAction();
+
+  if (action.id === "endTurn") {
+    appendLog(describeEndTurn(action.player));
+    playEndTurn();
+  }
+
+  playFrames(frames, afterPlayback);
+}
+
+function playFrames(frames: Frame[], done: () => void) {
+  if (frames.length === 0) {
+    shown = gameState;
+    render();
+    done();
+    return;
+  }
+
+  playing = true;
+  let i = 0;
+  const tick = () => {
+    const frame = frames[i++];
+    const last = i >= frames.length;
+    // The result (winner) is only revealed together with the last Action
+    const meta = frame.state.meta;
+    shown = { ...gameState, board: frame.board, meta };
+    renderBoard(svg, shown, inputState, frame);
+    renderStrips();
+    onFramePlayed(frame, last);
+
+    playbackTimer = setTimeout(
+      () => {
+        playbackTimer = null;
+        if (!last) return tick();
+        playing = false;
+        shown = gameState;
+        render();
+        done();
+      },
+      last ? LAST_STEP_MS : STEP_MS
+    );
+  };
+  tick();
+}
+
+/** Log line and sound for one Action, played in sync with its animation. */
+function onFramePlayed(frame: Frame, last: boolean) {
+  const line = describeFrame(frame);
+  if (line) appendLog(line);
+
+  switch (frame.action.id) {
+    case "walk":
+    case "jump":
+      playWalk();
+      break;
+    case "melee":
+    case "shoot":
+    case "strike":
+    case "scare":
+      playAttack();
+      break;
+    case "swap":
+    case "rally":
+      playSupport();
+      break;
+    case "manaSpawn":
+    case "manaCollect":
+      playHexType();
+      break;
+    default:
+      break;
+  }
+
+  const winner = gameState.meta.winner;
+  if (last && winner !== null) {
+    appendLog(describeWin(frame, winner));
+    playWin();
+  }
+}
+
+function cancelPlayback() {
+  if (playbackTimer) clearTimeout(playbackTimer);
+  playbackTimer = null;
+  playing = false;
+}
+
+/** What happens once the board has caught up with the state: clocks, AI, auto end turn. */
+function afterPlayback() {
+  if (gameState.meta.winner !== null) {
+    stopChessClock();
+    clearAutoEndTimer();
+    return;
+  }
+  if (aiEnabled[gameState.meta.currentPlayer]) {
+    stopChessClock();
+    clearAutoEndTimer();
+    scheduleAIStep();
+    return;
+  }
+  clearAutoEndTimer();
+  if (!clockRunning) startChessClock();
+  const p = gameState.meta.currentPlayer;
+  if (gameState.meta.mana[p] === 0 || !hasAnyLegalAction(gameState)) {
+    startNoActionsAutoEnd();
+  }
+}
+
+/** Selection and hover changes: re-render only, the game and the log are untouched. */
+function onInput(newInput: InputState) {
   inputState = newInput;
   render();
-
-  if (gameChanged && lastAction && prevState) {
-    const p = prevState.currentPlayer;
-    const desc = describeAction(prevState, gameState, lastAction);
-    const compact = describeCompact(prevState, gameState, lastAction);
-    const isEvent = gameState.winner !== null;
-    appendLog(desc, compact, p, isEvent);
-
-    if (gameState.winner !== null) {
-      playWin();
-      disarmOnAction();
-    } else if (lastAction.kind === "action") {
-      // Determine sound based on the action's overlay
-      const fromPiece = prevState.board.get(`${lastAction.from!.q},${lastAction.from!.r}`);
-      if (fromPiece) {
-        const actionDef = PIECE_DEFS[fromPiece.type].actions.find(
-          (a) => a.id === lastAction!.actionId
-        );
-        if (actionDef) {
-          if (actionDef.overlay === "walk") playWalk();
-          else if (actionDef.overlay === "attack") playAttack();
-          else if (actionDef.overlay === "support") playSupport();
-          else if (actionDef.overlay === "hextype") playHexType();
-        }
-      }
-      disarmOnAction();
-    } else if (lastAction.kind === "end-turn") {
-      playEndTurn();
-    }
-
-    lastAction = null;
-  }
-
-  if (gameChanged) {
-    if (gameState.winner !== null) {
-      stopChessClock();
-      clearAutoEndTimer();
-      return;
-    }
-    if (aiEnabled[gameState.currentPlayer]) {
-      stopChessClock();
-      clearAutoEndTimer();
-      scheduleAIStep();
-      return;
-    }
-    clearAutoEndTimer();
-    if (!clockRunning) {
-      startChessClock();
-    }
-    const p = gameState.currentPlayer;
-    if (gameState.mana[p] === 0 || !hasAnyLegalAction(gameState)) {
-      startNoActionsAutoEnd();
-    }
-  }
 }
 
 // --- Mana strips ---
 
 function cheapestCostForHex(h: { q: number; r: number }): number | null {
-  const p = gameState.currentPlayer;
-  const piece = gameState.board.get(`${h.q},${h.r}`);
+  const p = gameState.meta.currentPlayer;
+  const piece = gameState.board.pieces.get(`${h.q},${h.r}`);
   if (!piece || piece.owner !== p) return null;
   let exhausted = 0;
   const prefix = piece.id + ":";
-  for (const [k, v] of gameState.exhaustion) {
+  for (const [k, v] of gameState.meta.exhaustion) {
     if (k.startsWith(prefix)) exhausted += v;
   }
   const def = PIECE_DEFS[piece.type];
-  return Math.min(...def.actions.map((a) => exhaustCost(a.cost, exhausted)));
+  return Math.min(...def.actions.map((id) => exhaustCost(ACTIONS[id].cost ?? 0, exhausted)));
 }
 
 interface PendingCost {
@@ -279,9 +320,9 @@ function pendingCost(): PendingCost | null {
 
 function renderStrips() {
   const pending = pendingCost();
-  renderManaStrip(strip1, 1, gameState, pending);
-  renderManaStrip(strip0, 0, gameState, pending);
-  const active = gameState.currentPlayer;
+  renderManaStrip(strip1, 1, shown, pending);
+  renderManaStrip(strip0, 0, shown, pending);
+  const active = gameState.meta.currentPlayer;
   updateClock(clockBtn0, 0, active, playerTimeMs[0]);
   updateClock(clockBtn1, 1, active, playerTimeMs[1]);
 }
@@ -292,10 +333,10 @@ function renderManaStrip(
   state: GameState,
   pending: PendingCost | null
 ) {
-  const mana = state.mana[player];
-  const maxMana = state.maxMana[player];
+  const mana = state.meta.mana[player];
+  const maxMana = state.meta.maxMana[player];
   const color = PLAYER_COLOR[player];
-  const isActive = state.currentPlayer === player && state.winner === null;
+  const isActive = state.meta.currentPlayer === player && state.meta.winner === null;
   const cost = isActive && pending ? pending.cost : null;
   const overlayClass = isActive && pending?.overlay ? ` pip-${pending.overlay}` : "";
 
@@ -412,7 +453,7 @@ function makeClockBtn(player: 0 | 1): {
   btn.appendChild(svgEl);
 
   btn.addEventListener("click", () => {
-    if (gameState.currentPlayer !== player || gameState.winner !== null) return;
+    if (gameState.meta.currentPlayer !== player || gameState.meta.winner !== null) return;
     armOrFireEndTurn();
   });
 
@@ -432,7 +473,7 @@ function updateClock(
   activePlayer: 0 | 1,
   timeMs: number
 ) {
-  const isActive = player === activePlayer && gameState.winner === null;
+  const isActive = player === activePlayer && gameState.meta.winner === null;
   ctx.btn.disabled = !isActive;
 
   const fraction = timeMs / TOTAL_TIME_MS;
@@ -548,7 +589,7 @@ function resetEndTurnArmed() {
 }
 
 function armOrFireEndTurn() {
-  if (gameState.mana[gameState.currentPlayer] === 0 || endTurnArmed) {
+  if (gameState.meta.mana[gameState.meta.currentPlayer] === 0 || endTurnArmed) {
     resetEndTurnArmed();
     doEndTurn();
   } else {
@@ -595,11 +636,11 @@ settingsPanel.addEventListener("click", (e) => {
   if ((e.target as HTMLElement).classList.contains("overlay-close")) resetMenuArmed();
 });
 
-const turnLog = document.createElement("div");
-turnLog.className = "turn-log";
+const actionLog = document.createElement("div");
+actionLog.className = "action-log";
 
 logStrip.addEventListener("click", () => {
-  turnLog.scrollTop = turnLog.scrollHeight;
+  actionLog.scrollTop = actionLog.scrollHeight;
   settingsOverlay.classList.add("open");
 });
 
@@ -622,7 +663,7 @@ const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
 restartBtn.className = "btn-new-game";
 restartBtn.addEventListener("click", () => {
-  if (gameState.winner === null && !restartArmed) {
+  if (gameState.meta.winner === null && !restartArmed) {
     restartArmed = true;
     restartBtn.textContent = "↺ Sure?";
     restartBtn.style.opacity = "1";
@@ -634,14 +675,18 @@ restartBtn.addEventListener("click", () => {
     clearTimeout(aiThinkTimer);
     aiThinkTimer = null;
   }
+  cancelPlayback();
   resetChessClocks();
   resetBoardCache();
   clearLog();
   svg.innerHTML = "";
-  prevState = undefined;
   settingsOverlay.classList.remove("open");
-  onChange(createInitialState(), createInputState());
-  appendLog("Game starts", "⚔ game starts", undefined, true);
+  gameState = createInitialState();
+  shown = gameState;
+  inputState = createInputState();
+  render();
+  appendLog(GAME_START);
+  afterPlayback();
 });
 settingsPanel.appendChild(restartBtn);
 
@@ -651,7 +696,7 @@ menuEndTurnBtn.className = "btn-end-turn";
 menuEndTurnBtn.style.cssText = "width:100%; position:relative; overflow:hidden;";
 menuEndTurnBtn.innerHTML = `<span>⏭ End Turn</span>`;
 menuEndTurnBtn.addEventListener("click", () => {
-  if (gameState.mana[gameState.currentPlayer] === 0 || endTurnArmed) {
+  if (gameState.meta.mana[gameState.meta.currentPlayer] === 0 || endTurnArmed) {
     settingsOverlay.classList.remove("open");
     resetEndTurnArmed();
     doEndTurn();
@@ -691,7 +736,11 @@ function makeAIControls(player: 0 | 1) {
   btn.addEventListener("click", () => {
     aiEnabled[player] = !aiEnabled[player];
     refreshBtn();
-    if (aiEnabled[player] && gameState.currentPlayer === player && gameState.winner === null) {
+    if (
+      aiEnabled[player] &&
+      gameState.meta.currentPlayer === player &&
+      gameState.meta.winner === null
+    ) {
       scheduleAIStep();
     }
   });
@@ -744,23 +793,31 @@ ghLink.addEventListener("mouseout", () => (ghLink.style.opacity = ".6"));
 settingsPanel.appendChild(ghLink);
 
 // Log in menu
-settingsPanel.appendChild(panelSection("Turn Log"));
-settingsPanel.appendChild(turnLog);
+settingsPanel.appendChild(panelSection("Action Log"));
+settingsPanel.appendChild(actionLog);
 
-// --- Log ---
+// --- Action Log ---
 
-function appendLog(text: string, compact: string, player?: number, isEvent?: boolean) {
-  const modifier = isEvent ? " event" : player === 0 ? " kingdom" : player === 1 ? " dominion" : "";
+const GAME_START: LogLine = { html: "Game starts", compact: "⚔ game starts", event: true };
 
-  const line = document.createElement("div");
-  line.className = "log-line" + modifier;
-  line.innerHTML = text;
-  turnLog.appendChild(line);
-  turnLog.scrollTop = turnLog.scrollHeight;
+function appendLog(line: LogLine) {
+  const modifier = line.event
+    ? " event"
+    : line.player === 0
+      ? " kingdom"
+      : line.player === 1
+        ? " dominion"
+        : "";
+
+  const row = document.createElement("div");
+  row.className = "log-line" + modifier;
+  row.innerHTML = line.html;
+  actionLog.appendChild(row);
+  actionLog.scrollTop = actionLog.scrollHeight;
 
   const entry = document.createElement("div");
   entry.className = "log-strip-entry" + modifier;
-  entry.textContent = compact;
+  entry.textContent = line.compact;
   logStripLines.appendChild(entry);
   while (logStripLines.children.length > LOG_STRIP_LINES) {
     logStripLines.removeChild(logStripLines.firstChild!);
@@ -768,20 +825,25 @@ function appendLog(text: string, compact: string, player?: number, isEvent?: boo
 }
 
 function clearLog() {
-  turnLog.innerHTML = "";
+  actionLog.innerHTML = "";
   logStripLines.innerHTML = "";
 }
 
 // --- Render ---
 
 function render() {
-  renderBoard(svg, gameState, inputState, prevState);
+  renderBoard(svg, shown, inputState);
   renderStrips();
 }
 
 // --- Input + keyboard ---
 
-attachInput(svg, getGame, getInput, onChange, disarmOnAction);
+attachInput(svg, getGame, getInput, {
+  onInput,
+  onAction: runAction,
+  onPieceSelect: disarmOnAction,
+  isLocked: () => playing,
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.code === "Escape") {
@@ -800,4 +862,4 @@ document.addEventListener("keydown", (e) => {
 });
 
 render();
-appendLog("Game starts", "⚔ game starts", undefined, true);
+appendLog(GAME_START);

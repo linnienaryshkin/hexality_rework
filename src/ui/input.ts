@@ -1,7 +1,7 @@
 import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { getLegalActions, actionAt, LegalAction, applyAction } from "../engine/game";
-import type { Action } from "../engine/game";
+import { getLegalActions, actionAt, act, LegalAction } from "../engine/game";
+import type { PlayerAction } from "../engine/game";
 import { playSelect } from "./sound";
 
 export interface InputState {
@@ -32,24 +32,30 @@ export function previewAction(input: {
   return actionAt(input.legalActions, input.hoveredHex);
 }
 
-export type OnStateChange = (
-  gameState: GameState,
-  inputState: InputState,
-  gameChanged?: boolean,
-  action?: Action
-) => void;
+/** Selection / hover changes. The game itself is untouched. */
+export type OnInputChange = (inputState: InputState) => void;
+
+/** The player issued an Action; the app runs it and animates the Actions it causes. */
+export type OnAction = (action: PlayerAction, inputState: InputState) => void;
+
+export interface InputHandlers {
+  onInput: OnInputChange;
+  onAction: OnAction;
+  onPieceSelect?: () => void;
+  /** While true (e.g. Actions are still animating) clicks are ignored. */
+  isLocked?: () => boolean;
+}
 
 export function attachInput(
   svg: SVGSVGElement,
   getGameState: () => GameState,
   getInputState: () => InputState,
-  onChange: OnStateChange,
-  onPieceSelect?: () => void
+  handlers: InputHandlers
 ): void {
   svg.addEventListener("click", (e) => {
     const h = hexFromEvent(e, svg);
-    if (!h) return;
-    handleClick(h, getGameState(), getInputState(), onChange, onPieceSelect);
+    if (!h || handlers.isLocked?.()) return;
+    handleClick(h, getGameState(), getInputState(), handlers);
   });
 
   svg.addEventListener("mousemove", (e) => {
@@ -58,26 +64,21 @@ export function attachInput(
     const hoveredKey = h ? key(h) : null;
     const prevKey = input.hoveredHex ? key(input.hoveredHex) : null;
     if (hoveredKey !== prevKey) {
-      onChange(getGameState(), { ...input, hoveredHex: h }, false);
+      handlers.onInput({ ...input, hoveredHex: h });
     }
   });
 
   svg.addEventListener("mouseleave", () => {
     const input = getInputState();
     if (input.hoveredHex !== null) {
-      onChange(getGameState(), { ...input, hoveredHex: null }, false);
+      handlers.onInput({ ...input, hoveredHex: null });
     }
   });
 }
 
-function handleClick(
-  h: Hex,
-  game: GameState,
-  input: InputState,
-  onChange: OnStateChange,
-  onPieceSelect?: () => void
-): void {
-  if (game.winner !== null) return;
+function handleClick(h: Hex, game: GameState, input: InputState, handlers: InputHandlers): void {
+  const { onInput, onAction, onPieceSelect } = handlers;
+  if (game.meta.winner !== null) return;
 
   // Swap second-target flow
   if (input.swapFirstTarget) {
@@ -87,26 +88,19 @@ function handleClick(
     if (swapAction) {
       const witchHex = swapAction.from;
       const firstTarget = input.swapFirstTarget;
-      const secondPiece = game.board.get(key(h));
+      const secondPiece = game.board.pieces.get(key(h));
       if (secondPiece && !equals(h, firstTarget) && !equals(h, witchHex)) {
-        const action: Action = {
-          kind: "action",
-          from: witchHex,
-          to: firstTarget,
-          actionId: "swap",
-          to2: h,
-        };
-        const newGame = applyAction(game, action);
-        onChange(
-          newGame,
-          { selected: null, legalActions: [], hoveredHex: h, swapFirstTarget: null },
-          true,
-          action
-        );
+        const action = act("swap", witchHex, firstTarget, h);
+        onAction(action, {
+          selected: null,
+          legalActions: [],
+          hoveredHex: h,
+          swapFirstTarget: null,
+        });
         return;
       }
     }
-    onChange(game, { ...input, swapFirstTarget: null }, false);
+    onInput({ ...input, swapFirstTarget: null });
     return;
   }
 
@@ -116,45 +110,39 @@ function handleClick(
     if (matchingAction) {
       // Swap action: first click stores the target, waits for second
       if (matchingAction.actionId === "swap") {
-        onChange(game, { ...input, swapFirstTarget: h }, false);
+        onInput({ ...input, swapFirstTarget: h });
         return;
       }
 
-      const action: Action = {
-        kind: "action",
-        from: matchingAction.from,
-        to: matchingAction.to,
-        actionId: matchingAction.actionId,
-      };
-      const newGame = applyAction(game, action);
-      onChange(
-        newGame,
-        { selected: null, legalActions: [], hoveredHex: h, swapFirstTarget: null },
-        true,
-        action
-      );
+      const action = act(matchingAction.actionId, matchingAction.from, matchingAction.to);
+      onAction(action, {
+        selected: null,
+        legalActions: [],
+        hoveredHex: h,
+        swapFirstTarget: null,
+      });
       return;
     }
 
     // Clicking the already-selected hex deselects
     if (equals(h, input.selected)) {
-      onChange(game, { ...input, selected: null, legalActions: [], swapFirstTarget: null }, false);
+      onInput({ ...input, selected: null, legalActions: [], swapFirstTarget: null });
       return;
     }
   }
 
   // Try to select a friendly piece
-  const piece = game.board.get(key(h));
-  if (piece && piece.owner === game.currentPlayer) {
+  const piece = game.board.pieces.get(key(h));
+  if (piece && piece.owner === game.meta.currentPlayer) {
     const legalActions = getLegalActions(game, h);
     playSelect();
     onPieceSelect?.();
-    onChange(game, { selected: h, legalActions, hoveredHex: h, swapFirstTarget: null }, false);
+    onInput({ selected: h, legalActions, hoveredHex: h, swapFirstTarget: null });
     return;
   }
 
   // Click on empty / enemy with nothing selected — deselect
-  onChange(game, { ...input, selected: null, legalActions: [], swapFirstTarget: null }, false);
+  onInput({ ...input, selected: null, legalActions: [], swapFirstTarget: null });
 }
 
 function hexFromEvent(e: MouseEvent, svg: SVGSVGElement): Hex | null {

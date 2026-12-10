@@ -47,10 +47,10 @@
 | **Pawn** | A generic unit. Multiple copies of the same type are allowed in an army. |
 | **Army cost** | The budget value of a piece, used when assembling armies. |
 | **Mana** | The resource spent on actions. Refills fully each turn. |
-| **Action** | Any mana-spending act by a piece — walk, melee, shoot, etc. |
 | **Exhaust** | Each action a piece takes in one turn raises its next cost: base × (total actions taken + 1). |
 | **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
-| **Action Log** | The LIFO stack of pending effects (arrivals, kills, pickups) that an action sets off. Resolved depth-first until empty or the game ends. |
+| **Action** | One atomic thing that happens in the game: a piece attacks (`melee`, `shoot`, `strike`, `scare`), walks, is rallied or swapped, jumps on a trampoline; a pickup appears (`manaSpawn`) or is collected (`manaCollect`); a player ends their turn (`endTurn`). Everything that happens is an Action. |
+| **Action Log** | The append-only record of every Action, processed first in, first out. Re-running it from an empty board gives the current board. Shown to players as the Action Log in the menu. |
 | **Crown** | Win condition: get your king onto the Crown hex 👑 (center of the board), by any means. |
 | **Regicide** | Win condition: kill the enemy king. |
 
@@ -131,7 +131,7 @@ King starts on your side. Losing your king = losing the game.
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pulled piece's new hex is resolved as an arrival via the [Action Log](#action-log). |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pull moves the ally, and hex effects apply, see the [Action Log](#action-log), so hex effects apply. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. Reaching the Crown hex 👑 wins the game. |
 
 ### Piece Pool
@@ -185,37 +185,43 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 - Crown hex 👑: any piece can stand on it; a king arriving there wins instantly.
 - Trampoline kill counts as a regular death — triggers regicide/annihilation check.
 - Every arrival, whether voluntary (Walk, Strike) or forced (Rally, Scare, Swap), is resolved the same way. There is no "forced moves skip hex effects" exception.
+- Mana, exhaustion, turn order and the winner are **meta**: they live next to the board, not on it, and are not part of the Action Log.
 
 #### Action Log
 
-Every action resolves through one **Action Log**, a LIFO stack of pending effects. Walk, Rally, Scare, Swap, and Strike all use it, and so do the effects they cause.
+Everything that happens is an Action: an id plus arguments. The log is a plain list of Actions with two operations: **write** (append to the back) and **read** (by offset). The engine processes entries in offset order, keeping only a `processed` cursor and the latest board and meta; nothing else is stored. The army setup is the start of the log.
 
-**Effects**
+A player's click writes exactly one Action (e.g. `Melee(from, to)`). Its callback pays the cost, changes the board and may write follow-up Actions (trampoline jump, pickup) to the back of the log.
 
-| Effect | What it does | May push |
-| ------ | ------------ | -------- |
-| Arrive(piece, hex) | Moves the piece to the hex, then checks what is there. | Trampoline: Kill(occupant of landing hex), then Arrive(piece, landing). ManaPickup: Collect. Crown: Win (king only). |
-| Kill(piece) | Removes the piece from the board. | Regicide check: Win for the other player if it was a king. |
-| Collect(owner) | Gives the owner +3 mana and removes the pickup. | Nothing. |
-| Win(player) | Sets the winner. | Nothing. |
+**Actions**
 
-**Resolution loop**
+| Action | What it does | Written by |
+| ------ | ------------ | ---------- |
+| Melee / Shoot / Strike / Scare / Rally / Swap / Walk (from, to) | Pays the cost and does what its name says. | Player / AI |
+| EndTurn(player, spawn?) | The turn passes. `spawn` is the hex for a new ManaPickup, rolled by the caller so replay never rolls dice. | Player / AI |
+| Place(piece, hex) | A piece appears on an empty hex. | Army setup |
+| Jump(piece, from, to) | Trampoline: whoever is on the landing hex dies, then the piece lands there. | Arrival on a trampoline |
+| ManaSpawn(hex) | A ManaPickup appears. | EndTurn |
+| ManaCollect(hex, owner) | The ManaPickup is removed and its owner gains +3 mana. | Arrival on the pickup |
 
-1. The action pushes its initial effects (for example Scare: Kill(target) if crushed, else Arrive(target, destination)).
-2. Pop the top effect and apply it. Any effects it triggers are pushed on top.
-3. Repeat until the stack is empty or a winner is set.
+**Processing loop**
+
+1. Take the Action at the `processed` offset and run its callback on the current state.
+2. If it is stale or invalid, it is **skipped**: nothing changes, the cursor still advances.
+3. Otherwise apply its board and meta changes (mana, exhaustion, winner) and write its follow-ups to the **back** of the log.
+4. Advance the cursor and repeat until nothing is pending, a winner is set, or 100 Actions were processed.
 
 **Rules**
 
-- **LIFO / depth-first**: effects pushed by an effect resolve before anything already waiting below. One chain finishes before the next one starts.
-- **Order of initial effects**: an action that creates several effects pushes them in reverse, so the first listed resolves first. Swap resolves the first-selected piece, then the second. Scare-crush resolves the target's Kill, then the blocker's.
-- **Lazy checks**: an effect names its piece and checks the board when popped. If the piece is already dead, or no longer where the effect expects, the effect does nothing.
-- **Game over stops resolution**: once a winner is set, the stack is discarded. The first win in resolution order counts, so if both kings die from one Scare, the first Kill resolved decides who loses.
-- **Chains**: a trampoline landing is a new Arrive, so trampolines can lead to trampolines. A chain ending on the Crown wins for a king, and one ending on a ManaPickup collects it.
-- **Loop guard**: resolution stops after a fixed number of effects (e.g. 100). Map layouts should not contain trampoline loops.
-- **Event log**: each applied effect is recorded in order, so the UI can animate the chain step by step.
+- **FIFO / breadth-first**: Actions run in the order they were written. Whatever an Action triggers waits behind everything already queued. Swap's two arrivals both happen before either trampoline jump they cause. A Scare crush kills the target, then the blocker, in that order.
+- **Triggers**: a piece that arrives on a trampoline writes Jump(piece, trampoline, landing), which kills the landing occupant first. One that arrives on the ManaPickup writes ManaCollect. A king that ends on the Crown wins.
+- **Stale Actions are skipped**: an Action says exactly which piece is on which hex. If the board has changed since it was queued (the piece is dead or elsewhere, the destination is taken), it does nothing: it triggers nothing and has no effect on the meta. It is still logged, but changes nothing, so replay gives the same result and the UI does not animate it.
+- **Game over stops processing**: once a winner is set, Actions still pending are never processed. The first win in processing order counts, so if both kings die from one Scare, the target dies first and decides who loses.
+- **Chains**: a trampoline landing is another arrival, so trampolines can lead to trampolines. A chain ending on the Crown wins for a king, and one ending on a ManaPickup collects it.
+- **Loop guard**: processing stops after a fixed number of Actions (100). Map layouts should not contain trampoline loops.
+- **Animation**: the UI plays one frame per Action that changed the board, in log order, and shows each as a line in the Action Log. Players cannot act until the chain has finished playing.
 
-Example: a Ghost scares an enemy piece onto a trampoline, and an ally of the Ghost stands on the landing hex. The stack runs Arrive(enemy, trampoline), then Kill(ally), then Arrive(enemy, landing). If that landing hex were the Crown and the enemy a king, Win(its owner) would be pushed next and the game would end.
+Example: a Ghost scares an enemy piece onto a trampoline, and an ally of the Ghost stands on the landing hex. The log gets Move(enemy, start, trampoline), Kill(ally), Move(enemy, trampoline, landing). If that landing hex were the Crown and the enemy a king, its owner would win after the last Move and the game would end.
 
 #### Scare resolution
 
@@ -223,15 +229,15 @@ The target flees 1 hex directly away from the Ghost. The destination decides the
 
 | Destination | Result |
 | ----------- | ------ |
-| Empty hex | Target arrives there (see [Action Log](#action-log)). |
-| Crown hex | Target arrives there. A king there wins for its owner. |
+| Empty hex | Target moves there (see [Action Log](#action-log)). |
+| Crown hex | Target moves there. A king there wins for its owner. |
 | Trampoline | Target jumps to the landing hex and chains onward. Any piece there is destroyed. |
-| ManaPickup | Target arrives there and its owner collects the pickup. |
+| ManaPickup | Target moves there and its owner collects the pickup. |
 | Stone | Target is crushed. The stone is unaffected. |
 | Board edge | Target is crushed. |
 | Another piece (any owner, king included) | **Both** the target and the piece behind it are crushed. |
 
-- If the target survives, its destination is resolved through the [Action Log](#action-log). Friendly fire applies. Crushing your own piece, or your own king, is allowed and costs you that piece or the game.
+- If the target survives, its move goes through the [Action Log](#action-log). Friendly fire applies. Crushing your own piece, or your own king, is allowed and costs you that piece or the game.
 - Kings are treated like any other piece. Crushing one is Regicide.
 - Scare targets enemies only, not allies.
 
@@ -269,7 +275,11 @@ Single fixed map (radius-4 hex board with stones, trampolines, and a ManaPickup 
 - [ ] Online multiplayer
 - [ ] Tutorial or rules explanation in-game
 - [ ] Accessibility (keyboard navigation, screen reader support)
-- [ ] Save/load game state
+- [ ] Save/load game state: serialize the Action Log and replay it
+- [ ] Undo / time travel: replay the Action Log up to Action N
+- [ ] Put meta in the Action Log (mana spend, exhaustion, end turn, turn start) so a whole game can be replayed from the log alone
+- [ ] AI that searches over Actions instead of whole materialized states
+- [ ] Decide whether the chess clock should pause while a chain of Actions is animating
 - [ ] Sound design for new pieces/actions
 - [ ] Balance testing with full army pool
 - [ ] Exact army budget math (total budget, piece costs)

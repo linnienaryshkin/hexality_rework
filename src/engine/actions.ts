@@ -1,5 +1,4 @@
 import {
-  Hex,
   hex,
   key,
   equals,
@@ -10,11 +9,15 @@ import {
   DIRECTIONS,
   range as hexRange,
 } from "./hex";
-import { ActionDef, ActionId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
-import { GameState, pieceAt, exhaustCount } from "./state";
-import { isOnBoard } from "./board";
-import { Effect, arrive, kill, swap } from "./log";
-import type { LegalAction, Action } from "./game";
+import type { Hex } from "./hex";
+import { CROWN, TRAMPOLINE_SOURCES, isOnBoard } from "./board";
+import { PICKUP_COOLDOWN, PICKUP_MANA, jump, manaCollect, manaSpawn } from "./log";
+import type { Action, PlayerAction } from "./log";
+import { PIECE_DEFS } from "./pieces";
+import type { OverlayKind, Piece, PlayerId } from "./pieces";
+import { exhaustCost, exhaustCount, findPiece, pieceAt, placePiece, removePiece } from "./state";
+import type { GameState } from "./state";
+import type { LegalAction } from "./game";
 
 // --- Line of Sight ---
 
@@ -27,8 +30,8 @@ export function hasLineOfSight(state: GameState, from: Hex, to: Hex): boolean {
     const r = from.r + (to.r - from.r) * t;
     const rounded = hexRound(q, r);
     if (equals(rounded, from) || equals(rounded, to)) continue;
-    if (state.stones.has(key(rounded))) return false;
-    if (state.board.has(key(rounded))) return false;
+    if (state.board.stones.has(key(rounded))) return false;
+    if (state.board.pieces.has(key(rounded))) return false;
   }
   return true;
 }
@@ -60,12 +63,12 @@ export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex
 
     for (const n of neighbors(current)) {
       if (!isOnBoard(n)) continue;
-      if (state.stones.has(key(n))) continue;
+      if (state.board.stones.has(key(n))) continue;
       const nKey = key(n);
       const newCost = c + 1;
       if (newCost > maxSteps) continue;
       if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
-      if (state.board.has(nKey)) continue;
+      if (state.board.pieces.has(nKey)) continue;
       cost.set(nKey, newCost);
       result.push(n);
       queue.push([newCost, n]);
@@ -75,185 +78,346 @@ export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex
   return result;
 }
 
-// --- Data-driven target generation ---
+// --- Shared effects (pure) ---
+
+/** What running an Action produces: the new state and follow-up Actions for the log. */
+export interface Outcome {
+  state: GameState;
+  follow: Action[];
+}
+
+const ok = (state: GameState, ...follow: Action[]): Outcome => ({ state, follow });
+
+/** Removes the piece on `h`. A dead king ends the game (first win counts). */
+function killAt(s: GameState, h: Hex): GameState {
+  const dead = pieceAt(s.board, h);
+  if (!dead) return s;
+  const next: GameState = { ...s, board: removePiece(s.board, h) };
+  if (dead.role === "king" && s.meta.winner === null) {
+    return { ...next, meta: { ...next.meta, winner: (1 - dead.owner) as PlayerId } };
+  }
+  return next;
+}
+
+/** A king that stands on the Crown wins. */
+function crownWin(s: GameState, h: Hex): GameState {
+  const piece = pieceAt(s.board, h);
+  if (piece?.role !== "king" || !equals(h, CROWN) || s.meta.winner !== null) return s;
+  return { ...s, meta: { ...s.meta, winner: piece.owner } };
+}
+
+/** What an arrival on `h` triggers: a trampoline jump, or collecting the mana pickup. */
+function onArrival(s: GameState, h: Hex): Action[] {
+  const piece = pieceAt(s.board, h);
+  if (!piece) return [];
+  const landing = TRAMPOLINE_SOURCES.get(key(h));
+  if (landing) return [jump(piece.id, h, landing)];
+  if (s.board.pickup === key(h)) return [manaCollect(h, piece.owner)];
+  return [];
+}
+
+/** Moves a piece to an empty hex; null if blocked. */
+function relocate(s: GameState, from: Hex, to: Hex): Outcome | null {
+  const piece = pieceAt(s.board, from);
+  if (!piece || equals(from, to) || !isOnBoard(to)) return null;
+  if (s.board.pieces.has(key(to)) || s.board.stones.has(key(to))) return null;
+  const moved = crownWin({ ...s, board: placePiece(removePiece(s.board, from), to, piece) }, to);
+  return ok(moved, ...onArrival(moved, to));
+}
+
+/** Runs `second` on the result of `first`, merging follow-ups. Keeps `first` if `second` fails. */
+function then(first: Outcome, second: (st: GameState) => Outcome | null): Outcome {
+  const next = second(first.state);
+  return next ? { state: next.state, follow: [...first.follow, ...next.follow] } : first;
+}
+
+function swapPieces(s: GameState, h1: Hex, h2: Hex): Outcome | null {
+  const p1 = pieceAt(s.board, h1);
+  const p2 = pieceAt(s.board, h2);
+  if (!p1 || !p2 || p1.id === p2.id) return null;
+  const cleared = removePiece(removePiece(s.board, h1), h2);
+  let next: GameState = { ...s, board: placePiece(placePiece(cleared, h2, p1), h1, p2) };
+  next = crownWin(crownWin(next, h2), h1);
+  return ok(next, ...onArrival(next, h2), ...onArrival(next, h1));
+}
+
+// --- The action table ---
+
+/** Every action: what a piece can do, plus the engine's own (end turn, jump, ...). */
+export type ActionId = Action["id"];
+
+/** Who an action can target. */
+export type TargetFilter = "enemy-piece" | "ally-piece" | "any-piece" | "empty-hex";
+
+/** An action aimed by a player: it has a caster on `from` and a target hex. */
+export type Aimed = Extract<PlayerAction, { from: Hex }>;
+
+/**
+ * One entry per Action id: everything about it in one place. Player-aimed actions also carry
+ * their rules (cost, range, line of sight, ...), used both to list legal moves and to pay for
+ * them. `run` validates, changes board/meta and returns follow-up Actions; null means the
+ * Action is stale or invalid and is skipped.
+ */
+export interface ActionSpec<K extends ActionId> {
+  label: string;
+  /** Mana cost before exhaustion; present only for actions a piece can take. */
+  cost?: number;
+  range?: number;
+  requiresLos?: boolean;
+  overlay?: OverlayKind;
+  target?: TargetFilter;
+  /** Target hexes are found by walking around obstacles (up to `range` steps). */
+  reach?: boolean;
+  /** Extra per-target legality check. */
+  accepts?: (state: GameState, from: Hex, to: Hex) => boolean;
+  run: (state: GameState, action: Extract<Action, { id: K }>) => Outcome | null;
+}
+
+/** Wraps a piece action body with the shared rules: owner, known action, mana, exhaustion. */
+function paid(body: (s: GameState, a: Aimed) => Outcome | null) {
+  return (s: GameState, a: Aimed): Outcome | null => {
+    const piece = pieceAt(s.board, a.from);
+    if (!piece || piece.owner !== s.meta.currentPlayer || s.meta.winner !== null) return null;
+    if (!PIECE_DEFS[piece.type].actions.includes(a.id)) return null;
+    const cost = exhaustCost(ACTIONS[a.id].cost ?? 0, exhaustCount(s, piece.id));
+    if (s.meta.mana[s.meta.currentPlayer] < cost) return null;
+
+    const out = body(s, a);
+    if (!out) return null;
+
+    const mana = [...out.state.meta.mana] as [number, number];
+    mana[s.meta.currentPlayer] -= cost;
+    const exhaustion = new Map(out.state.meta.exhaustion);
+    const k = `${piece.id}:${a.id}`;
+    exhaustion.set(k, (exhaustion.get(k) ?? 0) + 1);
+    return { ...out, state: { ...out.state, meta: { ...out.state.meta, mana, exhaustion } } };
+  };
+}
+
+const kill = paid((s, a) => (pieceAt(s.board, a.to) ? ok(killAt(s, a.to)) : null));
+
+const pullHex = (s: GameState, from: Hex, to: Hex): Hex | null => {
+  const h = hexToward(to, from);
+  if (!h || !isOnBoard(h) || s.board.stones.has(key(h)) || s.board.pieces.has(key(h))) return null;
+  return h;
+};
+
+export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
+  // Player actions, in no particular order: a piece's own list sets click priority.
+  melee: {
+    label: "Melee",
+    cost: 1,
+    range: 1,
+    requiresLos: false,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: kill,
+  },
+  shoot: {
+    label: "Shoot",
+    cost: 2,
+    range: 2,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: kill,
+  },
+  walk: {
+    label: "Walk",
+    cost: 1,
+    range: 1,
+    requiresLos: false,
+    overlay: "walk",
+    target: "empty-hex",
+    reach: true,
+    run: paid((s, a) => relocate(s, a.from, a.to)),
+  },
+  /** The caster teleports onto the target hex and kills what is there. */
+  strike: {
+    label: "Strike",
+    cost: 3,
+    range: 3,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: paid((s, a) =>
+      pieceAt(s.board, a.to) ? then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to)) : null
+    ),
+  },
+  /** Pull an ally one hex toward the caster. */
+  rally: {
+    label: "Rally",
+    cost: 2,
+    range: 2,
+    requiresLos: true,
+    overlay: "support",
+    target: "ally-piece",
+    accepts: (s, from, to) => pullHex(s, from, to) !== null,
+    run: paid((s, a) => {
+      const pull = pieceAt(s.board, a.to) ? pullHex(s, a.from, a.to) : null;
+      return pull ? relocate(s, a.to, pull) : null;
+    }),
+  },
+  /** The target flees one hex directly away; crushed by an edge, a stone, or another piece. */
+  scare: {
+    label: "Scare",
+    cost: 2,
+    range: 2,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    accepts: (_s, from, to) => straightDirection(from, to) !== null,
+    run: paid((s, a) => {
+      const dir = straightDirection(a.from, a.to);
+      if (!pieceAt(s.board, a.to) || !dir) return null;
+      const dest = add(a.to, dir);
+      if (!isOnBoard(dest) || s.board.stones.has(key(dest))) return ok(killAt(s, a.to));
+      if (pieceAt(s.board, dest)) return ok(killAt(killAt(s, a.to), dest));
+      return relocate(s, a.to, dest);
+    }),
+  },
+  /** Exchange two pieces: `to` and `to2`. */
+  swap: {
+    label: "Swap",
+    cost: 3,
+    range: 3,
+    requiresLos: true,
+    overlay: "support",
+    target: "any-piece",
+    run: paid((s, a) => (a.to2 ? swapPieces(s, a.to, a.to2) : null)),
+  },
+
+  // Engine actions
+  endTurn: {
+    label: "End turn",
+    run: (s, a) => {
+      if (a.player !== s.meta.currentPlayer) return null;
+      const m = s.meta;
+      const next: PlayerId = m.currentPlayer === 0 ? 1 : 0;
+      const maxMana = [...m.maxMana] as [number, number];
+      maxMana[next] = Math.min(6, maxMana[next] + 1);
+      const mana = [...m.mana] as [number, number];
+      mana[next] = maxMana[next];
+      let { pickupCooldown, pickupDrought } = m;
+      const follow: Action[] = [];
+      if (s.board.pickup === null) {
+        if (pickupCooldown > 0) pickupCooldown -= 1;
+        else if (a.spawn) follow.push(manaSpawn(a.spawn));
+        else pickupDrought += 1;
+      }
+      const meta = {
+        ...m,
+        currentPlayer: next,
+        turn: m.turn + 1,
+        mana,
+        maxMana,
+        exhaustion: new Map<string, number>(),
+        pickupCooldown,
+        pickupDrought,
+      };
+      return ok({ ...s, meta }, ...follow);
+    },
+  },
+
+  place: {
+    label: "Place",
+    run: (s, a) => {
+      const k = key(a.hex);
+      if (s.board.pieces.has(k) || s.board.stones.has(k) || findPiece(s.board, a.piece.id)) {
+        return null;
+      }
+      return ok({ ...s, board: placePiece(s.board, a.hex, a.piece) });
+    },
+  },
+
+  /** Trampoline: kills whoever is on the landing hex, then relocates. */
+  jump: {
+    label: "Jump",
+    run: (s, a) => {
+      const piece = pieceAt(s.board, a.from);
+      if (!piece || piece.id !== a.pieceId) return null;
+      return then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to));
+    },
+  },
+
+  manaSpawn: {
+    label: "Mana spawn",
+    run: (s, a) => {
+      const k = key(a.hex);
+      if (s.board.pickup !== null || s.board.pieces.has(k) || s.board.stones.has(k)) return null;
+      return ok({
+        ...s,
+        board: { ...s.board, pickup: k },
+        meta: { ...s.meta, pickupDrought: 0 },
+      });
+    },
+  },
+
+  manaCollect: {
+    label: "Mana collect",
+    run: (s, a) => {
+      if (s.board.pickup !== key(a.hex)) return null;
+      const mana = [...s.meta.mana] as [number, number];
+      mana[a.owner] = Math.min(s.meta.maxMana[a.owner], mana[a.owner] + PICKUP_MANA);
+      return ok({
+        ...s,
+        board: { ...s.board, pickup: null },
+        meta: { ...s.meta, mana, pickupCooldown: PICKUP_COOLDOWN, pickupDrought: 0 },
+      });
+    },
+  },
+};
+
+// --- Legal targets ---
 
 function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFilter): boolean {
-  const occupant = pieceAt(state, to);
+  const occupant = pieceAt(state.board, to);
   switch (filter) {
     case "enemy-piece":
       return !!occupant && occupant.owner !== piece.owner;
-
     case "ally-piece":
       return !!occupant && occupant.owner === piece.owner && occupant.id !== piece.id;
-
     case "any-piece":
       return !!occupant && occupant.id !== piece.id;
-
-    case "empty-hex": // walk reachability is computed by walkTargets, not per-hex filtering
+    case "empty-hex":
       return !occupant;
   }
 }
 
-function walkTargets(
+/** Legal targets of one action for the piece on `from`, with the cost it would pay now. */
+export function targetsOf(
   state: GameState,
   from: Hex,
-  actionDef: ActionDef,
-  cost: number
+  piece: Piece,
+  id: Aimed["id"]
 ): LegalAction[] {
-  const destinations = bfsReachable(state, from, actionDef.range);
-
-  return destinations.map((to) => ({
+  const spec = ACTIONS[id];
+  const cost = exhaustCost(spec.cost ?? 0, exhaustCount(state, piece.id));
+  if (cost > state.meta.mana[state.meta.currentPlayer]) return [];
+  const legal = (to: Hex): LegalAction => ({
     from,
     to,
     cost,
-    actionId: actionDef.id,
-    overlay: actionDef.overlay,
-  }));
-}
+    actionId: id,
+    overlay: spec.overlay ?? "attack",
+  });
 
-export function getActionTargets(
-  state: GameState,
-  from: Hex,
-  piece: Piece,
-  actionDef: ActionDef,
-  usedCount: number
-): LegalAction[] {
-  const cost = actionDef.cost * (usedCount + 1);
-  if (cost > state.mana[state.currentPlayer]) return [];
+  const range = spec.range ?? 1;
+  if (spec.reach) return bfsReachable(state, from, range).map(legal);
 
-  if (actionDef.effect === "walk") return walkTargets(state, from, actionDef, cost);
-
-  // rally needs special pre-check: target must have a valid pull destination
-  const isRally = actionDef.effect === "rally";
-
-  const candidates = actionDef.range === 1 ? neighbors(from) : hexRange(from, actionDef.range);
-  const actions: LegalAction[] = [];
-
-  for (const to of candidates) {
-    if (equals(to, from)) continue;
-    if (!isOnBoard(to)) continue;
-    if (actionDef.requiresLos && !hasLineOfSight(state, from, to)) continue;
-    if (!matchesFilter(state, to, piece, actionDef.targetFilter)) continue;
-    if (actionDef.effect === "scare" && !straightDirection(from, to)) continue;
-
-    if (isRally) {
-      const pullHex = hexToward(to, from);
-      if (
-        !pullHex ||
-        !isOnBoard(pullHex) ||
-        state.stones.has(key(pullHex)) ||
-        state.board.has(key(pullHex))
-      )
-        continue;
-    }
-
-    actions.push({
-      from,
-      to,
-      cost,
-      actionId: actionDef.id,
-      overlay: actionDef.overlay,
-    });
-  }
-
-  return actions;
-}
-
-// --- Data-driven planning ---
-
-/**
- * Turns an action into the effects it pushes onto the Action Log (in resolution
- * order), or null if the action is invalid in this state. Nothing is mutated here:
- * the stack resolver applies the effects.
- */
-export function planAction(state: GameState, action: Action, piece: Piece): Effect[] | null {
-  const actionDef = PIECE_DEFS[piece.type].actions.find((a) => a.id === action.actionId);
-  if (!actionDef) return null;
-
-  const from = action.from!;
-  const to = action.to;
-
-  switch (actionDef.effect) {
-    case "kill": {
-      const target = pieceAt(state, to);
-      return target ? [kill(target.id)] : null;
-    }
-
-    case "scare": {
-      const target = pieceAt(state, to);
-      const dir = straightDirection(from, to);
-      if (!target || !dir) return null;
-      const dest = add(to, dir);
-      // Crushed against the board edge or a stone: only the target dies
-      if (!isOnBoard(dest) || state.stones.has(key(dest))) return [kill(target.id)];
-      // Crushed into another piece (any owner): both die, target first
-      const blocker = pieceAt(state, dest);
-      if (blocker) return [kill(target.id), kill(blocker.id)];
-      return [arrive(target.id, dest)];
-    }
-
-    case "swap": {
-      if (!action.to2) return null;
-      const piece1 = pieceAt(state, to);
-      const piece2 = pieceAt(state, action.to2);
-      if (!piece1 || !piece2 || piece1.id === piece2.id) return null;
-      return [swap(piece1.id, piece2.id)];
-    }
-
-    case "rally": {
-      const target = pieceAt(state, to);
-      if (!target) return null;
-      const pullHex = hexToward(to, from);
-      if (
-        !pullHex ||
-        !isOnBoard(pullHex) ||
-        state.stones.has(key(pullHex)) ||
-        state.board.has(key(pullHex))
-      )
-        return null;
-      return [arrive(target.id, pullHex)];
-    }
-
-    case "walk":
-      if (state.board.has(key(to))) return null;
-      return [arrive(piece.id, to)];
-
-    case "teleport-kill": {
-      const target = pieceAt(state, to);
-      if (!target) return null;
-      return [kill(target.id), arrive(piece.id, to)];
-    }
-  }
-}
-
-export type ActionTargetFn = (state: GameState, from: Hex, piece: Piece) => LegalAction[];
-
-export const ACTION_TARGETS: Record<ActionId, ActionTargetFn> = {
-  rally: (state, from, piece) => getActionTargetsById(state, from, piece, "rally"),
-  melee: (state, from, piece) => getActionTargetsById(state, from, piece, "melee"),
-  swap: (state, from, piece) => getActionTargetsById(state, from, piece, "swap"),
-  scare: (state, from, piece) => getActionTargetsById(state, from, piece, "scare"),
-  strike: (state, from, piece) => getActionTargetsById(state, from, piece, "strike"),
-  shoot: (state, from, piece) => getActionTargetsById(state, from, piece, "shoot"),
-  walk: (state, from, piece) => getActionTargetsById(state, from, piece, "walk"),
-};
-
-function getActionTargetsById(
-  state: GameState,
-  from: Hex,
-  piece: Piece,
-  id: ActionId
-): LegalAction[] {
-  const def = PIECE_DEFS[piece.type].actions.find((a) => a.id === id);
-  if (!def) return [];
-  const used = exhaustCount(state, piece.id);
-  return getActionTargets(state, from, piece, def, used);
+  const candidates = range === 1 ? neighbors(from) : hexRange(from, range);
+  return candidates
+    .filter((to) => !equals(to, from) && isOnBoard(to))
+    .filter((to) => !spec.requiresLos || hasLineOfSight(state, from, to))
+    .filter((to) => !spec.target || matchesFilter(state, to, piece, spec.target))
+    .filter((to) => !spec.accepts || spec.accepts(state, from, to))
+    .map(legal);
 }
 
 // --- Helpers ---
 
 /** The neighbor of `from` that is closest to `toward` (exact for straight lines). */
-function hexToward(from: Hex, toward: Hex): Hex | null {
+export function hexToward(from: Hex, toward: Hex): Hex | null {
   if (distance(from, toward) === 0) return null;
   let best = add(from, DIRECTIONS[0]);
   let bestDist = distance(best, toward);

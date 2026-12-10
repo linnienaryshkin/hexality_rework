@@ -56,46 +56,61 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 
 - `hex.ts` - pure axial coordinate math (pointy-top). All spatial ops go here. `key(h)` yields
   `"q,r"` strings used as Map/Set keys everywhere.
-- `pieces.ts` - piece/action types and the data-driven `PIECE_DEFS`. Each `ActionDef` has
-  `cost`, `range`, `requiresLos`, `overlay`, `targetFilter`, `effect`. This is the only place to
-  add or tune piece stats. The `actions` list order IS the click priority (walk is last).
-- `state.ts` - `GameState` and pure helpers (`placePiece`, `removePiece`, `pieceAt`, `findPiece`,
-  `spendMana`, `recordExhaustion`, `exhaustFor`, `exhaustCount`). Every helper returns a new state.
+- `pieces.ts` - piece types and the data-driven `PIECE_DEFS`; each piece lists the action ids it can take,
+  in click-priority order (walk is last).
+- `actions.ts` - `ACTIONS`: the one table of every Action id. Each entry holds its label and, for piece
+  actions, `cost`, `range`, `requiresLos`, `overlay`, `target`, `accepts`; plus `run(state, action)`, the
+  callback that validates, changes board/meta and returns follow-up Actions. Also `targetsOf` (legal
+  targets), `bfsReachable`, `hasLineOfSight`. This is the only place to add or tune an action.
+- `state.ts` - `GameState = { board, meta, log, processed }`. `Board` = `{ pieces, stones, pickup }` (data only);
+  `Meta` = mana, maxMana, exhaustion, turn, currentPlayer, winner, pickup cooldown/drought. Pure
+  helpers: `placePiece`, `removePiece`, `pieceAt`, `findPiece` (take a `Board`); `spendMana`,
+  `recordExhaustion`, `exhaustFor`, `exhaustCount` (take a `GameState`). Every helper returns a new value.
 - `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
-- `log.ts` - the Action Log. Actions resolve by pushing `Effect`s (`arrive`, `kill`, `swap`,
-  `collect`, `win`) on a LIFO stack; effects may push follow-ups. Effects are lazy (re-check the
-  board when popped; silently no-op if stale). Resolution halts once a winner is set and is capped
-  by `MAX_STACK_EFFECTS`.
-- `actions.ts` - `ACTION_TARGETS` (target generation per `ActionId`), `bfsReachable`,
-  `hasLineOfSight`, and `planAction` (action -> initial effects).
-- `game.ts` - public API: `createInitialState`, `getLegalActions`, `applyAction`,
-  `applyActionWithEvents`, `endTurn`, `hasAnyLegalAction`. Rules live here.
+- `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `rally`,
+  `scare`, `strike`, `swap`, `endTurn`, `place`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
+  list with two operations, `write` (append) and `read(offset)`. `PlayerAction` = what a click writes.
+- `engine.ts` - processing: `step` runs the `ACTIONS[id].run` callback of the entry at `state.processed`
+  (stale/invalid -> `skipped`) and writes its follow-ups to the log; `drain`, `submit`, `replay`.
+  No history is stored: only the log, the `processed` offset and the latest board + meta.
+- `game.ts` - public API: `createInitialState`, `getLegalActions`, `applyAction` / `submitAction`
+  (write a `PlayerAction` and process), `hasAnyLegalAction`. The end-turn pickup roll happens here
+  and its hex is stored in the `endTurn` Action, so replay is deterministic.
 
 ### UI (`src/ui/`)
 
-- `app.ts` - entry point; builds DOM imperatively, owns `gameState`/`inputState`/`prevState`, drives
-  rendering through `onChange(newGame, newInput, gameChanged?)`, runs the auto-end-turn countdown
-  (resets only when `gameChanged=true`, never on hover).
+- `app.ts` - entry point; builds DOM imperatively. `gameState` is authoritative and already resolved;
+  `shown` is what is on screen. `runAction` applies a `PlayerAction` and `playFrames` plays the frames
+  from `framesFor` (`playback.ts`: submits the input, then calls `step` one log entry at a time) one per Action
+  (animation, sound, Action Log line), locking input meanwhile. `afterPlayback` then
+  starts the clock, AI turn or auto-end-turn timer.
+- `describe.ts` - Action Log text per `Frame` (`describeFrame`, `describeWin`, `describeEndTurn`).
 - `board.ts` - SVG renderer with persistent `hexLayer`/`pieceLayer`; reconciles pieces by ID and
-  animates walks/deaths instead of rebuilding. Call `resetBoardCache()` before clearing the SVG
-  (e.g. New Game). `renderHUD` takes `countdown: number | null`.
-- `input.ts` - maps SVG clicks/mousemove to `onChange`. Hover/selection changes pass
-  `gameChanged=false`.
+  animates from the `Frame` passed to `renderBoard(svg, state, opts, frame?)` (walk, trampoline jump,
+  death, pickup fade). Call `resetBoardCache()` before clearing the SVG (e.g. New Game).
+- `input.ts` - maps SVG clicks/mousemove to `onInput` (selection/hover, no game change) or
+  `onAction` (a `PlayerAction` for the app to run).
 - `sound.ts` - WebAudio effects (`playWalk`, `playAttack`, ...).
 
 ### Key invariants
 
-- `GameState.board` is a `Map<string, Piece>` keyed by `"q,r"`; one piece per hex, `placePiece`
-  overwrites. Check for anything on the destination (e.g. a king) **before** calling `placePiece`.
-- Resource is **mana** (`mana`, `maxMana` per player, max 6; +1 max per turn). Costs escalate per
+- Every board change is an `Action`, written to one FIFO queue and processed by `step`/`drain`; the log is
+  append-only and `replay` re-runs it from an empty state. Never mutate the board outside `reduce`. The log is append-only; the queue
+  is write-only (`ActionQueue.enqueue`). Stale Actions are no-ops (still logged, `reduce` returns null).
+- `GameState.board.pieces` is a `Map<string, Piece>` keyed by `"q,r"`; one piece per hex, `placePiece`
+  overwrites. `reduce` checks the destination first; do the same in any new helper.
+- Meta (mana, exhaustion, turn, winner, pickup timers) is outside the board and the log; it is updated
+  by player Actions by the Action handlers in `engine.ts`.
+- Resource is **mana** (`meta.mana`, `meta.maxMana` per player, max 6; +1 max per turn). Costs escalate per
   piece: `exhaustCost(base, exhausted)` = `base * (exhausted + 1)`, where `exhausted` is the total
   actions that piece has taken this turn (`exhaustCount`). `exhaustion` resets on `endTurn`.
-- A mana pickup spawns randomly on non-special empty hexes; collecting is the `collect` effect.
-- Win conditions are `win` effects: a king is killed (regicide), or a king arrives on the Crown hex
+- A mana pickup spawns randomly on non-special empty hexes; the hex is chosen when ending the turn (`applyAction`) and
+  logged as `spawnPickup`. Collecting is the `collectPickup` Action.
+- A winner is set in `deriveMeta`: a king is killed (regicide), or a king arrives on the Crown hex
   by any means (walk, rally, scare, swap, trampoline). Any piece may stand on the Crown; only a king
   arriving there wins. Kings are otherwise ordinary targets.
 - Stones (`GameState.stones`) block BFS pathfinding entirely and are symmetric across the board.
-- Invalid actions return the state unchanged and spend nothing.
+- Invalid player Actions return the state unchanged and spend nothing.
 
 ## Code Style
 
@@ -130,8 +145,8 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 - Files: lowercase single words (`hex.ts`, `log.ts`); tests are `<name>.test.ts` beside source.
 - Functions/variables `camelCase`; types/interfaces `PascalCase`; module constants
-  `UPPER_SNAKE_CASE` (`MAX_STACK_EFFECTS`, `PIECE_DEFS`, `CROWN`).
-- Effect constructors are lowercase verbs (`arrive`, `kill`, `swap`). Keys are `"q,r"`; piece-action
+  `UPPER_SNAKE_CASE` (`MAX_QUEUE_ACTIONS`, `PIECE_DEFS`, `CROWN`).
+- Action constructors are lowercase verbs (`place`, `move`, `kill`, `swap`). Keys are `"q,r"`; piece-action
   keys are `"${pieceId}:${actionId}"`.
 - Use `from`/`to` for hexes in actions, `owner`/`player` for `PlayerId`.
 
@@ -147,8 +162,8 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 - The engine does not throw for gameplay: illegal/stale input yields an unchanged state (or `null`
   from `planAction`/`getActionTargets`-style helpers). Follow this pattern; validate, then return.
-- Lazy effects must no-op when the board changed instead of throwing. Bound loops with
-  `MAX_STACK_EFFECTS`.
+- Stale Actions must no-op when the board changed instead of throwing. Bound loops with
+  `MAX_QUEUE_ACTIONS`.
 - Use `T | null` (not `undefined`) for "not found" results of explicit lookups like `findPiece`;
   `Map.get` results may be `undefined`.
 
@@ -160,18 +175,17 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 ## Testing
 
 - Vitest (`describe`/`it`/`expect` imported from `"vitest"`), tests only in `src/engine/*.test.ts`.
-- Build scenarios with a local helper that starts from `createInitialState()` and overrides `board`,
-  `mana`, `maxMana`, `stones`, `manaPickup` (see `stateWith` in `log.test.ts`). Park kings far
-  away so regicide/Crown wins don't interfere.
+- Build scenarios with a local helper that creates an empty board and `place`s pieces through `enqueue`
+  (see `stateWith` in `log.test.ts`), so `replay(log)` matches the board. Check that invariant after
+  player Actions. Park kings far away so regicide/Crown wins don't interfere.
 - When changing piece stats or action priority, update/extend `priority.test.ts` and `log.test.ts`.
 - Any new rule or action should come with an engine test; UI code is not unit-tested.
 
 ## Adding a new action or piece
 
-1. Add the `ActionId` (and `ACTION_LABELS` entry) / `PieceType` in `pieces.ts`; define its
-   `ActionDef` in `PIECE_DEFS` in priority order.
-2. Add target generation to `ACTION_TARGETS` and effect planning to `planAction` in `actions.ts`.
-3. Add any new effect kind to `Effect` and its resolver in `log.ts`.
+1. Add the id to the `Action` union in `log.ts` (and `AimedId` there if a piece aims it; `PieceType` in `pieces.ts` for a new piece).
+2. Add one entry to `ACTIONS` in `actions.ts`: label, stats (`cost`, `range`, ...) if a piece can take it, and `run`.
+3. List the id in the `actions` of the pieces that have it, in priority order (`PIECE_DEFS`).
 4. Add sounds/overlays in `ui/` only if a new `OverlayKind` is introduced; update the AI evaluation
    in `ai/greedy.ts` if scoring should change.
 5. Update `docs/GAMEDESIGN.md`, add tests, run all quality gates.

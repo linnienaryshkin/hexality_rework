@@ -1,54 +1,97 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { hex, key } from "./hex";
 import type { Hex } from "./hex";
-import { createInitialState, applyAction, applyActionWithEvents, getLegalActions } from "./game";
-import { resolveStack, arrive, kill, MAX_STACK_EFFECTS } from "./log";
+import { createInitialState, applyAction, getLegalActions } from "./game";
+import {
+  MAX_QUEUE_ACTIONS,
+  act as actionOf,
+  endTurn,
+  jump,
+  manaCollect,
+  manaSpawn,
+  place,
+  read,
+} from "./log";
+import type { Action } from "./log";
+import { enqueue, replay, step } from "./engine";
+import { createMeta, emptyBoard } from "./state";
 import type { GameState } from "./state";
-import type { ActionId, Piece } from "./pieces";
+import { makeStones } from "./board";
+import type { Aimed } from "./actions";
+import type { Piece } from "./pieces";
 
 function piece(type: Piece["type"], owner: 0 | 1, id: string): Piece {
   return { id, type, role: type === "king" ? "king" : "unit", owner };
 }
 
+/** Meta of the most recent `stateWith`: the start state that replay folds the log over. */
+let startMeta = createMeta();
+
+/** Builds a board from scratch through logged `place` Actions, so `replay(log)` holds. */
 function stateWith(
   pieces: [number, number, Piece][],
-  opts: { stones?: Hex[]; mana?: number } = {}
+  opts: { stones?: Hex[]; mana?: number; maxMana?: number; pickup?: Hex; cooldown?: number } = {}
 ): GameState {
-  const base = createInitialState();
-  const board = new Map<string, Piece>();
-  for (const [q, r, p] of pieces) board.set(key(hex(q, r)), p);
+  const stones = new Set((opts.stones ?? []).map(key));
   const m = opts.mana ?? 6;
-  return {
-    ...base,
-    board,
-    mana: [m, m],
-    maxMana: [m, m],
-    stones: new Set((opts.stones ?? []).map(key)),
-    manaPickup: null,
+  const meta = {
+    ...createMeta(),
+    mana: [m, m] as [number, number],
+    maxMana: [opts.maxMana ?? m, opts.maxMana ?? m] as [number, number],
+    pickupCooldown: opts.cooldown ?? 3,
   };
+  startMeta = meta;
+  const setup: Action[] = pieces.map(([q, r, p]) => place(p, hex(q, r)));
+  if (opts.pickup) setup.push(manaSpawn(opts.pickup));
+  return enqueue({ board: emptyBoard(stones), meta, log: [], processed: 0 }, ...setup);
+}
+
+/** The core invariant: re-running the log from scratch gives the same board. */
+function expectReplayMatches(s: GameState) {
+  const start: GameState = {
+    board: emptyBoard(s.board.stones),
+    meta: startMeta,
+    log: [],
+    processed: 0,
+  };
+  const replayed = replay(start, s.log);
+  expect(replayed.board.pieces).toEqual(s.board.pieces);
+  expect(replayed.board.pickup).toBe(s.board.pickup);
 }
 
 // Kings parked far from the action so regicide never interferes
 const K0: [number, number, Piece] = [-4, 4, piece("king", 0, "0-king-0")];
 const K1: [number, number, Piece] = [4, -4, piece("king", 1, "1-king-0")];
 
+function command(
+  from: [number, number],
+  to: [number, number],
+  actionId: Aimed["id"],
+  to2?: [number, number]
+) {
+  return actionOf(actionId, hex(...from), hex(...to), to2 ? hex(...to2) : undefined);
+}
+
 function act(
   state: GameState,
   from: [number, number],
   to: [number, number],
-  actionId: ActionId,
+  actionId: Aimed["id"],
   to2?: [number, number]
 ) {
-  return applyAction(state, {
-    kind: "action",
-    from: hex(...from),
-    to: hex(...to),
-    actionId,
-    to2: to2 ? hex(...to2) : undefined,
-  });
+  const next = applyAction(state, command(from, to, actionId, to2));
+  expectReplayMatches(next);
+  return next;
 }
 
-const at = (s: GameState, q: number, r: number) => s.board.get(key(hex(q, r)));
+/** Applies a player Action and also returns the Actions the log gained, input included. */
+function run(state: GameState, action: Parameters<typeof applyAction>[1]) {
+  const next = applyAction(state, action);
+  return { state: next, added: next.log.slice(state.log.length) };
+}
+
+const at = (s: GameState, q: number, r: number) => s.board.pieces.get(key(hex(q, r)));
+const types = (actions: Action[]) => actions.map((a) => a.id);
 
 describe("ghost scare", () => {
   const ghost = piece("ghost", 0, "0-ghost-0");
@@ -86,7 +129,7 @@ describe("ghost scare", () => {
     });
     const next = act(s, [0, 3], [0, 2], "scare");
     expect(at(next, 0, 2)).toBeUndefined();
-    expect(next.stones.has(key(hex(0, 1)))).toBe(true);
+    expect(next.board.stones.has(key(hex(0, 1)))).toBe(true);
   });
 
   it("crushes the target against the board edge", () => {
@@ -104,9 +147,10 @@ describe("ghost scare", () => {
       [0, 2, piece("soldier", 1, "e1")],
       [0, 1, piece("archer", 1, "e2")],
     ]);
-    const next = act(s, [0, 3], [0, 2], "scare");
-    expect(at(next, 0, 2)).toBeUndefined();
-    expect(at(next, 0, 1)).toBeUndefined();
+    const { state, added } = run(s, command([0, 3], [0, 2], "scare"));
+    expect(at(state, 0, 2)).toBeUndefined();
+    expect(at(state, 0, 1)).toBeUndefined();
+    expect(types(added)).toEqual(["scare"]);
   });
 
   it("friendly fire: crushing into an ally kills the ally", () => {
@@ -129,7 +173,7 @@ describe("ghost scare", () => {
       [0, 1, piece("soldier", 1, "e")],
     ]);
     const next = act(s, [0, 3], [0, 2], "scare");
-    expect(next.winner).toBe(0);
+    expect(next.meta.winner).toBe(0);
   });
 
   it("crushing your own king loses the game", () => {
@@ -141,27 +185,27 @@ describe("ghost scare", () => {
     ]);
     // ghost (0,4) -> soldier (0,2): flees along -r into own king at (0,1)
     const next = act(s, [0, 4], [0, 2], "scare");
-    expect(next.winner).toBe(1);
+    expect(next.meta.winner).toBe(1);
   });
 
   it("scaring the enemy king onto the Crown wins for the enemy", () => {
     const s = stateWith([K0, [0, 1, piece("king", 1, "1-king-0")], [0, 3, ghost]]);
     // ghost (0,3) -> king (0,1) is distance 2 straight, LOS clear; flees to (0,0) = Crown
     const next = act(s, [0, 3], [0, 1], "scare");
-    expect(next.winner).toBe(1);
+    expect(next.meta.winner).toBe(1);
   });
 
   it("scaring a non-king onto the Crown is allowed and nobody wins", () => {
     const s = stateWith([K0, K1, [0, 3, ghost], [0, 1, piece("soldier", 1, "e")]]);
     const next = act(s, [0, 3], [0, 1], "scare");
     expect(at(next, 0, 0)?.id).toBe("e");
-    expect(next.winner).toBeNull();
+    expect(next.meta.winner).toBeNull();
   });
 
   it("scare spends mana and exhausts the ghost", () => {
     const s = stateWith([K0, K1, [0, 3, ghost], [0, 2, piece("soldier", 1, "e")]]);
     const next = act(s, [0, 3], [0, 2], "scare");
-    expect(next.mana[0]).toBe(4);
+    expect(next.meta.mana[0]).toBe(4);
   });
 });
 
@@ -170,12 +214,12 @@ describe("crown", () => {
     const s = stateWith([K0, K1, [0, 1, piece("soldier", 0, "s")]]);
     const next = act(s, [0, 1], [0, 0], "walk");
     expect(at(next, 0, 0)?.id).toBe("s");
-    expect(next.winner).toBeNull();
+    expect(next.meta.winner).toBeNull();
   });
 
   it("a king walking onto the Crown wins", () => {
     const s = stateWith([[0, 1, piece("king", 0, "0-king-0")], K1]);
-    expect(act(s, [0, 1], [0, 0], "walk").winner).toBe(0);
+    expect(act(s, [0, 1], [0, 0], "walk").meta.winner).toBe(0);
   });
 
   it("a non-king rallied onto the Crown does not win", () => {
@@ -186,7 +230,7 @@ describe("crown", () => {
     ]);
     const next = act(s, [0, 1], [0, -1], "rally");
     expect(at(next, 0, 0)?.id).toBe("s");
-    expect(next.winner).toBeNull();
+    expect(next.meta.winner).toBeNull();
   });
 });
 
@@ -206,9 +250,10 @@ describe("trampolines", () => {
       [-2, 1, piece("soldier", 0, "s")],
       [0, 1, piece("archer", 0, "ally")],
     ]);
-    const next = act(s, [-2, 1], [-3, 1], "walk");
-    expect(at(next, 0, 1)?.id).toBe("s");
-    expect([...next.board.values()].some((p) => p.id === "ally")).toBe(false);
+    const { state, added } = run(s, command([-2, 1], [-3, 1], "walk"));
+    expect(at(state, 0, 1)?.id).toBe("s");
+    expect([...state.board.pieces.values()].some((p) => p.id === "ally")).toBe(false);
+    expect(types(added)).toEqual(["walk", "jump"]);
   });
 
   it("rally onto a trampoline triggers the jump", () => {
@@ -235,56 +280,147 @@ describe("trampolines", () => {
     expect(at(next, 0, 1)?.id).toBe("e");
   });
 
-  it("a trampoline jump is a second arrival event", () => {
-    const s = stateWith([[-2, 1, piece("king", 0, "0-king-0")], K1]);
-    const { state, events } = resolveStack(s, [arrive("0-king-0", hex(-3, 1))]);
-    expect(at(state, 0, 1)?.id).toBe("0-king-0");
-    expect(events.map((e) => e.type)).toEqual(["arrive", "arrive"]);
+  it("a trampoline jump is a second move Action", () => {
+    const s = stateWith([K0, K1, [-2, 1, piece("soldier", 0, "s")]]);
+    const { added } = run(s, command([-2, 1], [-3, 1], "walk"));
+    expect(types(added)).toEqual(["walk", "jump"]);
+    expect(added[1]).toEqual(jump("s", hex(-3, 1), hex(0, 1)));
   });
 });
 
-describe("action log", () => {
-  it("is LIFO: effects pushed by an effect resolve before queued siblings", () => {
-    // Initial [kill(a), kill(b)] where killing king a pushes win -> win resolves before kill(b)
+describe("action log (FIFO)", () => {
+  it("processes first in, first out: follow-ups go to the back of the log", () => {
+    const s = stateWith([K0, K1, [-2, 1, piece("soldier", 0, "a")]]);
+    const state = enqueue(s, command([-2, 1], [-3, 1], "walk"), manaSpawn(hex(1, 1)));
+    expect(types(state.log.slice(s.log.length))).toEqual(["walk", "manaSpawn", "jump"]);
+    expect(state.processed).toBe(state.log.length);
+    expectReplayMatches(state);
+  });
+
+  it("read returns the entry at an offset", () => {
+    const s = stateWith([K0]);
+    expect(read(s.log, 0)).toEqual(s.log[0]);
+    expect(read(s.log, 99)).toBeUndefined();
+  });
+
+  it("a winner halts processing: pending Actions stay unprocessed", () => {
     const s = stateWith([
-      [0, 2, piece("king", 0, "0-king-0")],
-      [0, 1, piece("soldier", 1, "b")],
+      [0, 1, piece("king", 0, "0-king-0")],
       K1,
+      [-3, 1, piece("soldier", 1, "b")],
     ]);
-    const { state, events } = resolveStack(s, [kill("0-king-0"), kill("b")]);
-    expect(state.winner).toBe(1);
-    expect(events.map((e) => e.type)).toEqual(["kill", "win"]);
-    expect(at(state, 0, 1)?.id).toBe("b"); // second kill never ran
+    const state = enqueue(s, jump("b", hex(-3, 1), hex(0, 1)), manaSpawn(hex(1, 1)));
+    expect(state.meta.winner).toBe(1);
+    expect(state.processed).toBe(s.log.length + 1);
+    expect(state.board.pickup).toBeNull();
   });
 
-  it("when both kings die in one resolution, the first kill decides the winner", () => {
-    const s = stateWith([
-      [0, 2, piece("king", 0, "0-king-0")],
-      [0, 1, piece("king", 1, "1-king-0")],
-    ]);
-    expect(resolveStack(s, [kill("0-king-0"), kill("1-king-0")]).state.winner).toBe(1);
-    expect(resolveStack(s, [kill("1-king-0"), kill("0-king-0")]).state.winner).toBe(0);
-  });
-
-  it("lazy: effects on dead pieces do nothing", () => {
+  it("stale Actions are skipped: step reports it, the board is unchanged", () => {
     const s = stateWith([K0, K1, [0, 1, piece("soldier", 0, "s")]]);
-    const { events } = resolveStack(s, [kill("s"), arrive("s", hex(0, 0))]);
-    expect(events).toHaveLength(1);
+    const queued = { ...s, log: [...s.log, jump("ghost", hex(0, 1), hex(1, 1))] };
+    const r = step(queued)!;
+    expect(r.skipped).toBe(true);
+    expect(r.offset).toBe(s.log.length);
+    expect(r.state.processed).toBe(queued.processed + 1);
+    expect(r.state.board).toBe(queued.board);
   });
 
-  it("caps the number of applied effects", () => {
-    expect(MAX_STACK_EFFECTS).toBeGreaterThan(0);
+  it("caps the number of processed Actions", () => {
+    const s = stateWith([K0, K1, [0, 1, piece("soldier", 0, "s")]]);
+    const a = hex(0, 1);
+    const b = hex(1, 1);
+    const queued: Action[] = [];
+    for (let i = 0; i < MAX_QUEUE_ACTIONS + 50; i++) {
+      queued.push(i % 2 === 0 ? jump("s", a, b) : jump("s", b, a));
+    }
+    const state = enqueue(s, ...queued);
+    expect(state.processed).toBe(s.processed + MAX_QUEUE_ACTIONS);
   });
 
-  it("applyActionWithEvents reports the chain", () => {
+  it("a player action is processed first, followed by the Actions it causes", () => {
     const s = stateWith([K0, K1, [-2, 1, piece("soldier", 0, "s")]]);
-    const { events } = applyActionWithEvents(s, {
-      kind: "action",
-      from: hex(-2, 1),
-      to: hex(-3, 1),
-      actionId: "walk",
+    const input = command([-2, 1], [-3, 1], "walk");
+    const { state, added } = run(s, input);
+    expect(added).toEqual([input, jump("s", hex(-3, 1), hex(0, 1))]);
+    expectReplayMatches(state);
+  });
+});
+
+describe("mana pickup", () => {
+  it("walking onto the pickup collects it: +3 mana capped at max, pickup removed", () => {
+    const s = stateWith([K0, K1, [0, 3, piece("soldier", 0, "s")]], {
+      pickup: hex(0, 2),
+      mana: 1,
+      maxMana: 6,
     });
-    expect(events.map((e) => e.type)).toEqual(["arrive", "arrive"]);
+    const { state, added } = run(s, command([0, 3], [0, 2], "walk"));
+    expect(types(added)).toEqual(["walk", "manaCollect"]);
+    expect(state.meta.mana[0]).toBe(3); // 1 - 1 (walk) + 3
+    expect(state.board.pickup).toBeNull();
+    expect(state.meta.pickupCooldown).toBeGreaterThan(0);
+    expectReplayMatches(state);
+  });
+
+  it("a pulled or scared piece collects for its own owner", () => {
+    const s = stateWith(
+      [K0, K1, [0, 3, piece("ghost", 0, "g")], [0, 2, piece("soldier", 1, "e")]],
+      { pickup: hex(0, 1), mana: 2, maxMana: 6 }
+    );
+    const next = act(s, [0, 3], [0, 2], "scare");
+    expect(next.meta.mana[1]).toBe(5); // enemy owner: 2 + 3
+    expect(next.meta.mana[0]).toBe(0);
+  });
+
+  it("spawnPickup is logged with its hex, so replay is deterministic", () => {
+    const s = stateWith([K0, K1], { pickup: hex(1, 1) });
+    expect(s.board.pickup).toBe("1,1");
+    expect(s.log[s.log.length - 1]).toEqual(manaSpawn(hex(1, 1)));
+    expectReplayMatches(s);
+  });
+
+  it("manaCollect on a hex without the pickup is skipped", () => {
+    const s = stateWith([K0, K1]);
+    const r = step({ ...s, log: [...s.log, manaCollect(hex(1, 1), 0)] })!;
+    expect(r.skipped).toBe(true);
+  });
+
+  describe("end of turn spawn", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("enqueues a spawnPickup Action when the roll succeeds", () => {
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const s = stateWith([K0, K1], { cooldown: 0 });
+      const { state, added } = run(s, endTurn(0));
+      expect(types(added)).toEqual(["endTurn", "manaSpawn"]);
+      expect(state.board.pickup).not.toBeNull();
+      expectReplayMatches(state);
+    });
+
+    it("spawns nothing during the cooldown, and ends the turn", () => {
+      const s = stateWith([K0, K1], { cooldown: 2 });
+      const { state, added } = run(s, endTurn(0));
+      expect(added).toEqual([endTurn(0)]);
+      expect(state.meta.pickupCooldown).toBe(1);
+      expect(state.meta.currentPlayer).toBe(1);
+      expect(state.meta.turn).toBe(1);
+      expect(state.meta.mana[1]).toBe(state.meta.maxMana[1]);
+      expect(state.meta.exhaustion.size).toBe(0);
+    });
+  });
+});
+
+describe("initial setup", () => {
+  it("is the start of the log: place Actions only, and replays to the board", () => {
+    const s = createInitialState();
+    expect(s.log.length).toBeGreaterThan(2);
+    expect(s.log.every((a) => a.id === "place")).toBe(true);
+    expectReplayMatches(s);
+    const kings = [...s.board.pieces.values()].filter((p) => p.role === "king");
+    expect(kings.map((k) => k.owner).sort()).toEqual([0, 1]);
+    expect(
+      replay({ ...s, board: emptyBoard(makeStones()), log: [], processed: 0 }, s.log).board.pieces
+        .size
+    ).toBe(s.board.pieces.size);
   });
 });
 
@@ -310,7 +446,13 @@ describe("swap", () => {
       [0, 0, piece("soldier", 1, "e")],
     ]);
     const next = act(s, [0, 3], [0, 1], "swap", [0, 0]);
-    expect(next.winner).toBe(0);
+    expect(next.meta.winner).toBe(0);
+  });
+
+  it("is one action: a swap with a missing piece is rejected and costs nothing", () => {
+    const s = stateWith([K0, K1, [0, 3, piece("witch", 0, "w")], [1, 2, piece("soldier", 0, "a")]]);
+    const next = applyAction(s, command([0, 3], [1, 2], "swap", [0, 1]));
+    expect(next).toBe(s);
   });
 });
 
@@ -322,16 +464,31 @@ describe("strike", () => {
       [0, 3, piece("assassin", 0, "x")],
       [2, 1, piece("soldier", 1, "e")],
     ]);
-    const next = act(s, [0, 3], [2, 1], "strike");
-    expect(at(next, 2, 1)?.id).toBe("x");
-    expect(at(next, 0, 3)).toBeUndefined();
+    const { state, added } = run(s, command([0, 3], [2, 1], "strike"));
+    expect(at(state, 2, 1)?.id).toBe("x");
+    expect(at(state, 0, 3)).toBeUndefined();
+    expect(types(added)).toEqual(["strike"]);
+    expectReplayMatches(state);
   });
 });
 
-describe("invalid actions", () => {
-  it("do not spend mana", () => {
+describe("invalid player actions", () => {
+  it("do not spend mana or touch the log", () => {
     const s = stateWith([K0, K1, [0, 3, piece("soldier", 0, "s")]]);
-    const next = act(s, [0, 3], [0, 2], "melee"); // nothing to hit
-    expect(next.mana[0]).toBe(6);
+    const next = applyAction(s, command([0, 3], [0, 2], "melee")); // nothing to hit
+    expect(next.meta.mana[0]).toBe(6);
+    expect(next.log).toBe(s.log);
+  });
+
+  it("are ignored once the game is over", () => {
+    const base = stateWith([K0, K1, [0, 3, piece("soldier", 0, "s")]]);
+    const over = { ...base, meta: { ...base.meta, winner: 0 as const } };
+    expect(applyAction(over, command([0, 3], [0, 2], "walk"))).toBe(over);
+    expect(applyAction(over, endTurn(0))).toBe(over);
+  });
+
+  it("cannot use the other player's pieces", () => {
+    const s = stateWith([K0, K1, [0, 3, piece("soldier", 1, "e")]]);
+    expect(applyAction(s, command([0, 3], [0, 2], "walk"))).toBe(s);
   });
 });

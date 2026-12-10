@@ -1,14 +1,17 @@
 import { Hex, toPixel, key, equals } from "../engine/hex";
-import { GameState } from "../engine/state";
+import type { GameState } from "../engine/state";
 import {
   boardHexes,
   applyAction,
+  act,
   LegalAction,
   CROWN,
   TRAMPOLINE_PAIRS,
   TRAMPOLINE_LANDING_KEYS,
 } from "../engine/game";
-import { PieceType, PlayerId, PIECE_DEFS, ACTION_LABELS } from "../engine/pieces";
+import type { Frame } from "./playback";
+import { ACTIONS } from "../engine/game";
+import { PieceType, PlayerId, PIECE_DEFS } from "../engine/pieces";
 import { previewAction } from "./input";
 
 const HEX_SIZE = 36;
@@ -85,11 +88,16 @@ let pieceLayer: SVGGElement | null = null;
 let ghostLayer: SVGGElement | null = null;
 const pieceEls = new Map<string, SVGGElement>();
 
+/**
+ * Draws `state`. When `frame` is given, `state` is the board right after that Action and
+ * the matching animation plays (walk, trampoline jump, death, fade-in). Without a frame
+ * (hover, selection, first paint) pieces are only reconciled, not animated.
+ */
 export function renderBoard(
   svg: SVGSVGElement,
   state: GameState,
   opts: RenderOptions,
-  prevState?: GameState
+  frame?: Frame
 ): void {
   const hexes = boardHexes();
   const pixels = hexes.map((h) => toPixel(h, HEX_SIZE));
@@ -126,7 +134,7 @@ export function renderBoard(
       g.appendChild(poly);
 
       // Stone decoration
-      if (state.stones.has(key(h))) {
+      if (state.board.stones.has(key(h))) {
         const t = createSVGEl("text");
         t.setAttribute("x", String(x + ox));
         t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
@@ -170,7 +178,7 @@ export function renderBoard(
   for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
     const hKey = g.getAttribute("data-hex")!;
     const manaEl = g.querySelector("[data-mana-pickup]") as SVGTextElement | null;
-    const hasMana = state.manaPickup === hKey;
+    const hasMana = state.board.pickup === hKey;
 
     if (hasMana && !manaEl) {
       const [q, r] = hKey.split(",").map(Number);
@@ -184,8 +192,10 @@ export function renderBoard(
       t.setAttribute("data-mana-pickup", "1");
       t.textContent = "🔷";
       g.appendChild(t);
+      if (frame?.action.id === "manaSpawn") fadeIn(t);
     } else if (!hasMana && manaEl) {
-      manaEl.remove();
+      if (frame?.action.id === "manaCollect") fadeOut(manaEl);
+      else manaEl.remove();
     }
   }
 
@@ -210,9 +220,9 @@ export function renderBoard(
     const [q, r] = hKey.split(",").map(Number);
     const h = { q, r };
     const poly = g.children[0] as SVGPolygonElement;
-    const isStone = state.stones.has(hKey);
+    const isStone = state.board.stones.has(hKey);
     const isCrown = equals(h, CROWN);
-    const isManaPickup = state.manaPickup === hKey;
+    const isManaPickup = state.board.pickup === hKey;
     const isTrampoline = TRAMPOLINE_SOURCE_KEYS.has(hKey);
     const isTrampolineLanding = TRAMPOLINE_LANDING_KEYS.has(hKey);
     const isSelected = !isStone && opts.selected !== null && equals(h, opts.selected);
@@ -289,7 +299,7 @@ export function renderBoard(
   // Reconcile piece layer
   const seenIds = new Set<string>();
 
-  for (const [hKey, piece] of state.board) {
+  for (const [hKey, piece] of state.board.pieces) {
     const [q, r] = hKey.split(",").map(Number);
     const { x, y } = toPixel({ q, r }, HEX_SIZE);
     const cx = x + ox;
@@ -297,36 +307,31 @@ export function renderBoard(
     seenIds.add(piece.id);
 
     let timesUsed = 0;
-    for (const [k, v] of state.exhaustion) {
+    for (const [k, v] of state.meta.exhaustion) {
       if (k.startsWith(piece.id + ":")) timesUsed += v;
     }
 
-    if (pieceEls.has(piece.id)) {
-      const g = pieceEls.get(piece.id)!;
-      const prev = g.getAttribute("data-hex");
-      if (prev !== hKey) {
-        const attackFlash = prevState
-          ? [...prevState.board.entries()].some(([k, p]) => k === hKey && p.id !== piece.id)
-          : false;
-        if (attackFlash) flashAttack(g);
-        animateWalk(g, cx, cy);
-        g.setAttribute("data-hex", hKey);
+    const existing = pieceEls.get(piece.id);
+    if (existing) {
+      if (existing.getAttribute("data-hex") !== hKey) {
+        const jumped = frame?.action.id === "jump" && frame.action.pieceId === piece.id;
+        if (jumped) animateJump(existing, cx, cy);
+        else animateWalk(existing, cx, cy);
+        existing.setAttribute("data-hex", hKey);
       }
-      updateUsedBadge(g, timesUsed);
+      updateUsedBadge(existing, timesUsed);
     } else {
       const g = buildPieceEl(piece.type, piece.owner, piece.id, hKey, cx, cy, timesUsed);
       pieceLayer!.appendChild(g);
       pieceEls.set(piece.id, g);
+      if (frame?.action.id === "place") fadeIn(g);
     }
   }
 
   for (const [id, g] of pieceEls) {
-    if (!seenIds.has(id)) {
-      flashDeath(g, () => {
-        g.remove();
-        pieceEls.delete(id);
-      });
-    }
+    if (seenIds.has(id)) continue;
+    pieceEls.delete(id);
+    flashDeath(g, () => g.remove());
   }
 
   // Ghost preview
@@ -334,7 +339,7 @@ export function renderBoard(
   if (opts.selected && opts.hoveredHex) {
     const hovKey = key(opts.hoveredHex);
     const isLegalActionDest = legalWalkKeys.has(hovKey);
-    const selectedPiece = state.board.get(key(opts.selected));
+    const selectedPiece = state.board.pieces.get(key(opts.selected));
     if (isLegalActionDest && selectedPiece) {
       const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
       const g = buildPieceEl(
@@ -370,24 +375,19 @@ export function renderBoard(
  * because it uses the real engine.
  */
 function drawForcedMovePreview(state: GameState, action: LegalAction, ox: number, oy: number) {
-  const after = applyAction(state, {
-    kind: "action",
-    from: action.from,
-    to: action.to,
-    actionId: action.actionId,
-  });
+  const after = applyAction(state, act(action.actionId, action.from, action.to));
 
   const afterPos = new Map<string, string>();
-  for (const [k, p] of after.board) afterPos.set(p.id, k);
+  for (const [k, p] of after.board.pieces) afterPos.set(p.id, k);
 
-  const casterId = state.board.get(key(action.from))?.id;
+  const casterId = state.board.pieces.get(key(action.from))?.id;
   const center = (hKey: string) => {
     const [q, r] = hKey.split(",").map(Number);
     const { x, y } = toPixel({ q, r }, HEX_SIZE);
     return { x: x + ox, y: y + oy };
   };
 
-  for (const [fromKey, piece] of state.board) {
+  for (const [fromKey, piece] of state.board.pieces) {
     if (piece.id === casterId) continue;
     const toKey = afterPos.get(piece.id);
     const color = PREVIEW_STROKE[action.overlay];
@@ -468,7 +468,7 @@ function buildCross(cx: number, cy: number): SVGGElement {
 }
 
 function buildActionLabel(action: LegalAction, cx: number, cy: number): SVGGElement {
-  const label = `${ACTION_LABELS[action.actionId]} · ${action.cost}`;
+  const label = `${ACTIONS[action.actionId].label} · ${action.cost}`;
   const g = createSVGEl("g");
   const w = label.length * 6 + 12;
   const h = 16;
@@ -531,12 +531,31 @@ function animateWalk(g: SVGGElement, toCx: number, toCy: number) {
   g.setAttribute("transform", `translate(${toCx},${toCy})`);
 }
 
-function flashAttack(g: SVGGElement) {
-  const emoji = g.querySelector("text:not([data-badge])") as SVGTextElement | null;
-  if (!emoji) return;
-  const orig = emoji.getAttribute("fill") ?? "";
-  emoji.setAttribute("fill", "#ff4444");
-  setTimeout(() => emoji.setAttribute("fill", orig), 150);
+/** A piece vanishes into the trampoline and pops out at the landing hex. */
+function animateJump(g: SVGGElement, toCx: number, toCy: number) {
+  const cur = getCurrentTranslate(g);
+  g.style.transition = "transform 110ms ease-in";
+  g.setAttribute("transform", `translate(${cur.x},${cur.y}) scale(0.1)`);
+  setTimeout(() => {
+    g.style.transition = "none";
+    g.setAttribute("transform", `translate(${toCx},${toCy}) scale(0.1)`);
+    g.getBoundingClientRect();
+    g.style.transition = "transform 150ms ease-out";
+    g.setAttribute("transform", `translate(${toCx},${toCy})`);
+  }, 120);
+}
+
+function fadeIn(el: SVGElement) {
+  el.style.opacity = "0";
+  el.getBoundingClientRect();
+  el.style.transition = "opacity 220ms ease-out";
+  el.style.opacity = "1";
+}
+
+function fadeOut(el: SVGElement) {
+  el.style.transition = "opacity 220ms ease-in";
+  el.style.opacity = "0";
+  setTimeout(() => el.remove(), 230);
 }
 
 function flashDeath(g: SVGGElement, onDone: () => void) {
