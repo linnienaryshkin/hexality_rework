@@ -9,15 +9,14 @@
     - [Design Pillars](#design-pillars)
   - [Gameplay Loop \& Mechanics](#gameplay-loop--mechanics)
     - [Core Loop](#core-loop)
-    - [Action Priority](#action-priority)
     - [Win Conditions](#win-conditions)
+    - [Turn Clock](#turn-clock)
     - [Mana System](#mana-system)
     - [Army Assembly](#army-assembly)
     - [Hex Types](#hex-types)
-    - [Turn Clock](#turn-clock)
   - [Pieces](#pieces)
     - [King 🤴🏻](#king-)
-    - [Unit Pool](#unit-pool)
+    - [Piece Pool](#piece-pool)
       - [Heroes](#heroes)
         - [🧙 Witch — army cost 3](#-witch--army-cost-3)
         - [👻 Ghost — army cost 3](#-ghost--army-cost-3)
@@ -26,7 +25,7 @@
         - [⚔️ Soldier — army cost 1](#️-soldier--army-cost-1)
         - [🏹 Archer — army cost 2](#-archer--army-cost-2)
     - [Piece Rules](#piece-rules)
-      - [Action Stack](#action-stack)
+      - [Action Log](#action-log)
       - [Scare resolution](#scare-resolution)
   - [Game World, Story, \& Levels](#game-world-story--levels)
     - [Factions](#factions)
@@ -43,16 +42,15 @@
 | **Board** | A radius-4 hexagonal grid (61 hexes total). |
 | **Piece** | Any unit on the board — king, hero, or pawn. |
 | **King** | The royal piece. Losing it ends the game (Regicide). |
+| **Army** | One player's piece group: king + heroes + pawns. |
 | **Hero** | A named, unique unit. At most one of each hero type per army. |
 | **Pawn** | A generic unit. Multiple copies of the same type are allowed in an army. |
-| **Army** | One player's full force: king + heroes + pawns. Generated automatically before each game within a shared budget. |
 | **Army cost** | The budget value of a piece, used when assembling armies. |
-| **Mana** | The resource spent on actions. Refills fully each turn; unused mana is lost. |
-| **Walk** | A logistics action: relocate a piece to a reachable empty hex within its walk range. One of several possible action types (others may be added in future). |
-| **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
-| **Action** | Any mana-spending act by a piece — walk, melee, shoot, etc.. All actions exhaust the piece equally. |
-| **Action Stack** | The LIFO stack of pending effects (arrivals, kills, pickups) that an action sets off. Resolved depth-first until empty or the game ends. |
+| **Mana** | The resource spent on actions. Refills fully each turn. |
+| **Action** | Any mana-spending act by a piece — walk, melee, shoot, etc. |
 | **Exhaust** | Each action a piece takes in one turn raises its next cost: base × (total actions taken + 1). |
+| **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
+| **Action Log** | The LIFO stack of pending effects (arrivals, kills, pickups) that an action sets off. Resolved depth-first until empty or the game ends. |
 | **Crown** | Win condition: get your king onto the Crown hex 👑 (center of the board), by any means. |
 | **Regicide** | Win condition: kill the enemy king. |
 
@@ -61,39 +59,34 @@
 - **Title**: Hexality
 - **Elevator Pitch**: A hex-grid tactics game where each side fields a unique army and races their king to the center — or kills the enemy king trying.
 - **Genre & Target Audience**: Abstract turn-based strategy for fans of chess variants and Into the Breach. Casual enough for a lunch break, deep enough for repeat play.
-- **Platforms**: Browser (desktop + mobile). No install, instant-load.
+- **Platforms**: Browser (mobile first).
 
 ### Design Pillars
 
 - **Each decision has a cost** — resources are limited and must be managed carefully
 - **Games end fast** — each session is under 10 minutes
 - **No randomness in gameplay** — no dice, no cards, no RNG during the match
-- **Mobile-first** — minimum UI, tap-to-act UX
-- **Board is the gameplay** — no floating overlays, no inventory
+- **Mobile-first** — minimum UI, tap-to-act (mobile-friendly) UX
+- **Board is the gameplay** — all actions are hex-targeted, no sub-menus, no hidden information
 - **Full information** — everything visible to both players at all times
 
 ## Gameplay Loop & Mechanics
 
 ### Core Loop
 
-Select piece -> tap target hex -> spend mana -> repeat until out of mana or end turn -> opponent's turn.
+Select piece -> tap target hex -> spend mana -> repeat until out of mana -> opponent's turn.
 
-All actions are hex-targeted. Green overlay = walk destinations, colored overlay = other action targets. No sub-menus.
+All actions are hex-targeted.
 
-Hovering an action target previews its outcome on the board. For forced moves (Rally, Scare) an arrow and a translucent piece show where each affected piece will end up, and a red cross marks every piece that will die.
-
-### Action Priority
-
-Every piece has an ordered list of actions (the order of its table in [Pieces](#pieces), top to bottom): Melee first where the piece has it, Walk always last. For each hex, the list is tried from first to last and the **first action that works there is used** — the rest are skipped for that hex.
-
-Example: an Assassin tapping an adjacent enemy uses Melee (1), not Strike (3). Strike is only used on enemies Melee can't reach. The AI follows the same rule.
+<!-- TODO: Reconsider this mechanic, either make it available for mobile users or remove -->
+Hovering an action target previews its outcome and mana cost.
 
 ### Win Conditions
 
-- **Crown**: get your king onto the Crown hex 👑 (center of the board) — instant win. Walking, Rally, Scare, Swap, or a trampoline landing all count.
+- **Crown**: get your king onto the Crown hex 👑 (center of the board) — instant win.
 - **Regicide**: kill the enemy king.
 
-Any piece may stand on the Crown hex. Only a king arriving there triggers the Crown victory, however it got there. If a scare or rally puts the enemy king on the Crown, the enemy wins.
+Any piece may stand on the Crown hex. Only a king arriving there triggers the Crown victory, however it got there.
 
 These two conditions create a tension triangle:
 
@@ -101,10 +94,14 @@ These two conditions create a tension triangle:
 - Push army forward to threaten enemy king = slower, but safer
 - Must balance offense and defense simultaneously
 
+### Turn Clock
+
+60 seconds per turn. When mana is exhausted, a 3-second grace period auto-ends the turn.
+
 ### Mana System
 
 - Each player starts at 1 max mana, gains +1 per turn (cap 6).
-- Mana fully refills on your turn start; unspent mana does not carry over.
+- Mana fully refills on your turn start.
 - Reusing a piece exhausts it: `base × (total actions taken this turn + 1)`. All actions share one exhaust counter — taking any action raises the cost of the next one.
 
 ### Army Assembly
@@ -115,7 +112,6 @@ These two conditions create a tension triangle:
 - Armies are constrained by total piece budget (each piece has an internal army cost).
 - Both sides get equal budget — composition differs, total value is the same.
 - Army assembly is fully automatic — game starts with armies already generated.
-- Both players see each other's full army (full information pillar).
 
 ### Hex Types
 
@@ -124,11 +120,7 @@ All special hexes are placed symmetrically at game start.
 - **Stones** 🪨: impassable. Block walking and line of sight. Indestructible — cannot be targeted by any action.
 - **Crown hex** 👑: the center hex. Any piece can stand on it. A king that arrives there wins the game instantly.
 - **ManaPickup** 🔷: appears on a random empty non-special hex. At most one on the board at a time. After being collected, a 3-turn cooldown begins; each subsequent turn without one on the map increases spawn probability (base 25%, +25% per drought turn). Arriving on it, by any means, grants the piece's owner +3 mana immediately.
-- **Trampoline** ☄️ + landing: two symmetric trampolines, each with its own fixed landing hex at least 3 hexes away. Any piece that arrives on a trampoline, by any means, immediately moves to its landing hex. Any piece already there is destroyed (regardless of owner). The landing hex is coloured to signal where the piece will land. Pieces never rest on a trampoline hex. A landing is itself an arrival, so it can chain (see [Action Stack](#action-stack)).
-
-### Turn Clock
-
-60 seconds per turn. When mana is exhausted, a 3-second grace period auto-ends the turn.
+- **Trampoline** ☄️ + landing with a fixed landing hex at least 3 hexes away. Any piece that arrives on a trampoline, immediately moves to its landing hex. Any piece already there is destroyed. The landing hex is coloured to signal where the piece will land.
 
 ## Pieces
 
@@ -139,10 +131,10 @@ King starts on your side. Losing your king = losing the game.
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pulled piece's new hex is resolved as an arrival via the [Action Stack](#action-stack). |
+| Rally | 2 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pulled piece's new hex is resolved as an arrival via the [Action Log](#action-log). |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. Reaching the Crown hex 👑 wins the game. |
 
-### Unit Pool
+### Piece Pool
 
 Units are split into **heroes** (unique — at most one per army) and **pawns** (repeatable — multiple copies allowed).
 
@@ -194,9 +186,9 @@ Units are split into **heroes** (unique — at most one per army) and **pawns** 
 - Trampoline kill counts as a regular death — triggers regicide/annihilation check.
 - Every arrival, whether voluntary (Walk, Strike) or forced (Rally, Scare, Swap), is resolved the same way. There is no "forced moves skip hex effects" exception.
 
-#### Action Stack
+#### Action Log
 
-Every action resolves through one **Action Stack**, a LIFO stack of pending effects. Walk, Rally, Scare, Swap, and Strike all use it, and so do the effects they cause.
+Every action resolves through one **Action Log**, a LIFO stack of pending effects. Walk, Rally, Scare, Swap, and Strike all use it, and so do the effects they cause.
 
 **Effects**
 
@@ -231,7 +223,7 @@ The target flees 1 hex directly away from the Ghost. The destination decides the
 
 | Destination | Result |
 | ----------- | ------ |
-| Empty hex | Target arrives there (see [Action Stack](#action-stack)). |
+| Empty hex | Target arrives there (see [Action Log](#action-log)). |
 | Crown hex | Target arrives there. A king there wins for its owner. |
 | Trampoline | Target jumps to the landing hex and chains onward. Any piece there is destroyed. |
 | ManaPickup | Target arrives there and its owner collects the pickup. |
@@ -239,7 +231,7 @@ The target flees 1 hex directly away from the Ghost. The destination decides the
 | Board edge | Target is crushed. |
 | Another piece (any owner, king included) | **Both** the target and the piece behind it are crushed. |
 
-- If the target survives, its destination is resolved through the [Action Stack](#action-stack). Friendly fire applies. Crushing your own piece, or your own king, is allowed and costs you that piece or the game.
+- If the target survives, its destination is resolved through the [Action Log](#action-log). Friendly fire applies. Crushing your own piece, or your own king, is allowed and costs you that piece or the game.
 - Kings are treated like any other piece. Crushing one is Regicide.
 - Scare targets enemies only, not allies.
 

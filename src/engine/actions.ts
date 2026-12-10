@@ -12,8 +12,8 @@ import {
 } from "./hex";
 import { ActionDef, ActionId, Piece, PIECE_DEFS, TargetFilter } from "./pieces";
 import { GameState, pieceAt, exhaustCount } from "./state";
-import { isOnBoard } from "./map";
-import { Effect, arrive, kill, swap } from "./stack";
+import { isOnBoard } from "./board";
+import { Effect, arrive, kill, swap } from "./log";
 import type { LegalAction, Action } from "./game";
 
 // --- Line of Sight ---
@@ -162,7 +162,7 @@ export function getActionTargets(
 // --- Data-driven planning ---
 
 /**
- * Turns an action into the effects it pushes onto the Action Stack (in resolution
+ * Turns an action into the effects it pushes onto the Action Log (in resolution
  * order), or null if the action is invalid in this state. Nothing is mutated here:
  * the stack resolver applies the effects.
  */

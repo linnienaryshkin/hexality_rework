@@ -12,9 +12,9 @@ import {
 } from "./pieces";
 import { GameState, pieceAt, placePiece, spendMana, recordExhaustion, exhaustCount } from "./state";
 import { ACTION_TARGETS, planAction } from "./actions";
-import { boardHexes, makeStones, SPECIAL_HEX_KEYS } from "./map";
-import { resolveStack } from "./stack";
-import type { Effect } from "./stack";
+import { boardHexes, makeStones, SPECIAL_HEX_KEYS } from "./board";
+import { resolveStack } from "./log";
+import type { Effect } from "./log";
 
 export type ActionKind = "action" | "end-turn";
 
@@ -41,8 +41,8 @@ export function actionAt(actions: LegalAction[], h: Hex): LegalAction | null {
 
 // --- Board ---
 
-export { CROWN, boardHexes, isOnBoard, TRAMPOLINE_PAIRS, TRAMPOLINE_LANDING_KEYS } from "./map";
-export type { Effect } from "./stack";
+export { CROWN, boardHexes, isOnBoard, TRAMPOLINE_PAIRS, TRAMPOLINE_LANDING_KEYS } from "./board";
+export type { Effect } from "./log";
 
 const MANA_PICKUP_SPAWN_BASE = 0.25;
 const MANA_PICKUP_SPAWN_INCREMENT = 0.25;
@@ -208,7 +208,7 @@ export function applyAction(state: GameState, action: Action): GameState {
 }
 
 /**
- * Like applyAction, but also returns the effects the Action Stack applied, in order
+ * Like applyAction, but also returns the effects the Action Log applied, in order
  * (e.g. for the UI to animate a chain). Invalid actions return the state unchanged
  * and spend nothing.
  */

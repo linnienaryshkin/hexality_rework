@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { hex, key } from "./hex";
 import type { Hex } from "./hex";
 import { createInitialState, applyAction, applyActionWithEvents, getLegalActions } from "./game";
-import { resolveStack, arrive, kill, MAX_STACK_EFFECTS } from "./stack";
+import { resolveStack, arrive, kill, MAX_STACK_EFFECTS } from "./log";
 import type { GameState } from "./state";
 import type { ActionId, Piece } from "./pieces";
 
@@ -243,7 +243,7 @@ describe("trampolines", () => {
   });
 });
 
-describe("action stack", () => {
+describe("action log", () => {
   it("is LIFO: effects pushed by an effect resolve before queued siblings", () => {
     // Initial [kill(a), kill(b)] where killing king a pushes win -> win resolves before kill(b)
     const s = stateWith([

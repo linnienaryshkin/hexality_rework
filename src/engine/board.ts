@@ -1,6 +1,6 @@
 import { Hex, hex, key } from "./hex";
 
-// Static board layout. Kept separate from game.ts so the action stack and
+// Static board layout. Kept separate from game.ts so the action log and
 // action handlers can read it without importing game.ts (circular).
 
 const BOARD_RADIUS = 4;

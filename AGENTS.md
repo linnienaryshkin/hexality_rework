@@ -26,7 +26,7 @@ npm test -- --run            # run all tests once (use this in agents/CI)
 
 ```bash
 npx vitest run src/engine/hex.test.ts                         # one file
-npx vitest run src/engine/stack.test.ts -t "trampoline"       # by test name substring
+npx vitest run src/engine/log.test.ts -t "trampoline"       # by test name substring
 npx vitest run src/engine --reporter=verbose                  # a directory, verbose
 ```
 
@@ -61,8 +61,8 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
   add or tune piece stats. The `actions` list order IS the click priority (walk is last).
 - `state.ts` - `GameState` and pure helpers (`placePiece`, `removePiece`, `pieceAt`, `findPiece`,
   `spendMana`, `recordExhaustion`, `exhaustFor`, `exhaustCount`). Every helper returns a new state.
-- `map.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
-- `stack.ts` - the Action Stack. Actions resolve by pushing `Effect`s (`arrive`, `kill`, `swap`,
+- `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
+- `log.ts` - the Action Log. Actions resolve by pushing `Effect`s (`arrive`, `kill`, `swap`,
   `collect`, `win`) on a LIFO stack; effects may push follow-ups. Effects are lazy (re-check the
   board when popped; silently no-op if stale). Resolution halts once a winner is set and is capped
   by `MAX_STACK_EFFECTS`.
@@ -114,7 +114,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
   from the same module may be on separate lines (see `state.ts`).
 - Order: sibling/parent engine imports first; no enforced sorting, keep groups tidy.
 - `ui/` and `ai/` may import from `engine/`; `engine/` must never import from `ui/` or `ai/`.
-- `game.ts` re-exports some `map.ts` symbols (e.g. `CROWN`); UI/AI should import via `game.ts`.
+- `game.ts` re-exports some `board.ts` symbols (e.g. `CROWN`); UI/AI should import via `game.ts`.
 
 ### Types
 
@@ -128,7 +128,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 ### Naming
 
-- Files: lowercase single words (`hex.ts`, `stack.ts`); tests are `<name>.test.ts` beside source.
+- Files: lowercase single words (`hex.ts`, `log.ts`); tests are `<name>.test.ts` beside source.
 - Functions/variables `camelCase`; types/interfaces `PascalCase`; module constants
   `UPPER_SNAKE_CASE` (`MAX_STACK_EFFECTS`, `PIECE_DEFS`, `CROWN`).
 - Effect constructors are lowercase verbs (`arrive`, `kill`, `swap`). Keys are `"q,r"`; piece-action
@@ -154,16 +154,16 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 ### Comments
 
-- Brief doc comments for non-obvious rules/invariants (see `stack.ts`); no noisy line comments.
+- Brief doc comments for non-obvious rules/invariants (see `log.ts`); no noisy line comments.
   Link to `docs/GAMEDESIGN.md` anchors when a rule is documented there.
 
 ## Testing
 
 - Vitest (`describe`/`it`/`expect` imported from `"vitest"`), tests only in `src/engine/*.test.ts`.
 - Build scenarios with a local helper that starts from `createInitialState()` and overrides `board`,
-  `mana`, `maxMana`, `stones`, `manaPickup` (see `stateWith` in `stack.test.ts`). Park kings far
+  `mana`, `maxMana`, `stones`, `manaPickup` (see `stateWith` in `log.test.ts`). Park kings far
   away so regicide/Crown wins don't interfere.
-- When changing piece stats or action priority, update/extend `priority.test.ts` and `stack.test.ts`.
+- When changing piece stats or action priority, update/extend `priority.test.ts` and `log.test.ts`.
 - Any new rule or action should come with an engine test; UI code is not unit-tested.
 
 ## Adding a new action or piece
@@ -171,7 +171,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 1. Add the `ActionId` (and `ACTION_LABELS` entry) / `PieceType` in `pieces.ts`; define its
    `ActionDef` in `PIECE_DEFS` in priority order.
 2. Add target generation to `ACTION_TARGETS` and effect planning to `planAction` in `actions.ts`.
-3. Add any new effect kind to `Effect` and its resolver in `stack.ts`.
+3. Add any new effect kind to `Effect` and its resolver in `log.ts`.
 4. Add sounds/overlays in `ui/` only if a new `OverlayKind` is introduced; update the AI evaluation
    in `ai/greedy.ts` if scoring should change.
 5. Update `docs/GAMEDESIGN.md`, add tests, run all quality gates.

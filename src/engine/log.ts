@@ -1,12 +1,12 @@
 import { Hex, equals, key } from "./hex";
 import type { PlayerId } from "./pieces";
-import { CROWN, TRAMPOLINE_SOURCES } from "./map";
+import { CROWN, TRAMPOLINE_SOURCES } from "./board";
 import { GameState, findPiece, pieceAt, placePiece, removePiece } from "./state";
 
 /**
- * The Action Stack: every action resolves by pushing Effects onto a LIFO stack.
+ * The Action Log: every action resolves by pushing Effects onto a LIFO stack.
  * Applying an effect may push follow-up effects, which resolve before anything
- * already waiting below them (depth-first). See docs/GAMEDESIGN.md#action-stack.
+ * already waiting below them (depth-first). See docs/GAMEDESIGN.md#action-log.
  *
  * Effects name pieces by id and re-check the board when popped (lazy): if the
  * piece is gone or the situation changed, the effect silently does nothing.
