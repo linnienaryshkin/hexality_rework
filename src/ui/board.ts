@@ -603,7 +603,7 @@ function buildPieceEl(
   emoji.setAttribute("font-size", String(HEX_SIZE * 0.95));
   emoji.setAttribute("pointer-events", "none");
   (emoji.style as CSSStyleDeclaration).userSelect = "none";
-  emoji.textContent = PIECE_DEFS[type].emoji;
+  emoji.textContent = PIECE_DEFS[type].icon;
   g.appendChild(emoji);
 
   const dot = createSVGEl("circle");

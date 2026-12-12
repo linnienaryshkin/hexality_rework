@@ -2,18 +2,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { hex, key } from "./hex";
 import type { Hex } from "./hex";
 import { createInitialState, applyAction, getLegalActions } from "./game";
-import {
-  MAX_QUEUE_ACTIONS,
-  act as actionOf,
-  endTurn,
-  jump,
-  manaCollect,
-  manaSpawn,
-  place,
-  read,
-} from "./log";
+import { act as actionOf, endTurn, jump, manaCollect, manaSpawn, place, read } from "./log";
 import type { Action } from "./log";
 import { enqueue, replay, step } from "./engine";
+import { MAX_QUEUE_ACTIONS } from "./rules";
 import { createMeta, emptyBoard } from "./state";
 import type { GameState } from "./state";
 import { makeStones } from "./board";
@@ -88,6 +80,16 @@ function act(
 function run(state: GameState, action: Parameters<typeof applyAction>[1]) {
   const next = applyAction(state, action);
   return { state: next, added: next.log.slice(state.log.length) };
+}
+
+/** A rejected input is written to the log and skipped: board and meta stay as they were. */
+function expectRejected(s: GameState, input: Parameters<typeof applyAction>[1]) {
+  const next = applyAction(s, input);
+  expect(next.log).toEqual([...s.log, input]);
+  expect(next.processed).toBe(s.processed + 1);
+  expect(next.board).toBe(s.board);
+  expect(next.meta).toBe(s.meta);
+  return next;
 }
 
 const at = (s: GameState, q: number, r: number) => s.board.pieces.get(key(hex(q, r)));
@@ -206,6 +208,22 @@ describe("ghost scare", () => {
     const s = stateWith([K0, K1, [0, 3, ghost], [0, 2, piece("soldier", 1, "e")]]);
     const next = act(s, [0, 3], [0, 2], "scare");
     expect(next.meta.mana[0]).toBe(4);
+  });
+});
+
+describe("ghost fly", () => {
+  const ghost = piece("ghost", 0, "0-ghost-0");
+
+  it("flies 2 hexes over a blocking piece", () => {
+    const s = stateWith([K0, K1, [0, 3, ghost], [0, 2, piece("soldier", 1, "e")]]);
+    const next = act(s, [0, 3], [0, 1], "fly");
+    expect(at(next, 0, 1)?.id).toBe("0-ghost-0");
+    expect(at(next, 0, 3)).toBeUndefined();
+  });
+
+  it("cannot fly 3 hexes", () => {
+    const s = stateWith([K0, K1, [0, 4, ghost]]);
+    expectRejected(s, command([0, 4], [0, 1], "fly"));
   });
 });
 
@@ -438,21 +456,41 @@ describe("swap", () => {
     expect(at(next, 0, 1)?.id).toBe("a");
   });
 
+  it("the second piece must be in range and in sight too", () => {
+    const s = stateWith([
+      K0,
+      K1,
+      [0, 3, piece("witch", 0, "w")],
+      [1, 2, piece("soldier", 0, "a")],
+      [4, -3, piece("soldier", 1, "far")],
+    ]);
+    expectRejected(s, command([0, 3], [1, 2], "swap", [4, -3]));
+  });
+
   it("swapping your king onto the Crown wins", () => {
     const s = stateWith([
       [0, 1, piece("king", 0, "0-king-0")],
       K1,
-      [0, 3, piece("witch", 0, "w")],
+      [1, 1, piece("witch", 0, "w")],
       [0, 0, piece("soldier", 1, "e")],
     ]);
-    const next = act(s, [0, 3], [0, 1], "swap", [0, 0]);
+    const next = act(s, [1, 1], [0, 1], "swap", [0, 0]);
     expect(next.meta.winner).toBe(0);
   });
 
   it("is one action: a swap with a missing piece is rejected and costs nothing", () => {
     const s = stateWith([K0, K1, [0, 3, piece("witch", 0, "w")], [1, 2, piece("soldier", 0, "a")]]);
-    const next = applyAction(s, command([0, 3], [1, 2], "swap", [0, 1]));
-    expect(next).toBe(s);
+    expectRejected(s, command([0, 3], [1, 2], "swap", [0, 1]));
+  });
+});
+
+describe("army setup", () => {
+  it("never places a unit on a stone", () => {
+    for (let i = 0; i < 30; i++) {
+      const s = createInitialState();
+      const placed = s.log.filter((a) => a.id === "place").length;
+      expect(s.board.pieces.size).toBe(placed);
+    }
   });
 });
 
@@ -475,9 +513,8 @@ describe("strike", () => {
 describe("invalid player actions", () => {
   it("do not spend mana or touch the log", () => {
     const s = stateWith([K0, K1, [0, 3, piece("soldier", 0, "s")]]);
-    const next = applyAction(s, command([0, 3], [0, 2], "melee")); // nothing to hit
+    const next = expectRejected(s, command([0, 3], [0, 2], "melee")); // nothing to hit
     expect(next.meta.mana[0]).toBe(6);
-    expect(next.log).toBe(s.log);
   });
 
   it("are ignored once the game is over", () => {
@@ -489,6 +526,6 @@ describe("invalid player actions", () => {
 
   it("cannot use the other player's pieces", () => {
     const s = stateWith([K0, K1, [0, 3, piece("soldier", 1, "e")]]);
-    expect(applyAction(s, command([0, 3], [0, 2], "walk"))).toBe(s);
+    expectRejected(s, command([0, 3], [0, 2], "walk"));
   });
 });

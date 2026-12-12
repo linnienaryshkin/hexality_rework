@@ -86,8 +86,10 @@ function orderedActions(state: GameState): LegalAction[] {
   }
   // Sort: attacks first (regicide threats), then walks toward center, then rest
   actions.sort((a, b) => {
-    const aScore = a.overlay === "attack" ? 0 : a.actionId === "walk" ? 1 : 2;
-    const bScore = b.overlay === "attack" ? 0 : b.actionId === "walk" ? 1 : 2;
+    const aScore =
+      a.overlay === "attack" ? 0 : a.actionId === "walk" || a.actionId === "fly" ? 1 : 2;
+    const bScore =
+      b.overlay === "attack" ? 0 : b.actionId === "walk" || b.actionId === "fly" ? 1 : 2;
     return aScore - bScore;
   });
   return actions;

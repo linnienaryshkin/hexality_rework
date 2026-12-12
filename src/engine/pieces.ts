@@ -6,14 +6,14 @@ export type PieceType = "king" | "witch" | "ghost" | "assassin" | "soldier" | "a
 
 export type KingType = "king";
 export type HeroType = "witch" | "ghost" | "assassin";
-export type PawnType = "soldier" | "archer";
-export type UnitType = HeroType | PawnType;
+export type MinionType = "soldier" | "archer";
+export type UnitType = HeroType | MinionType;
 
 export type PieceRole = "king" | "unit";
 export type OverlayKind = "walk" | "attack" | "support" | "hextype";
 
 export const HERO_TYPES: HeroType[] = ["witch", "ghost", "assassin"];
-export const PAWN_TYPES: PawnType[] = ["soldier", "archer"];
+export const MINION_TYPES: MinionType[] = ["soldier", "archer"];
 
 export interface PieceDef {
   type: PieceType;
@@ -25,7 +25,7 @@ export interface PieceDef {
    */
   actions: Aimed["id"][];
   armyCost: number;
-  emoji: string;
+  icon: string;
   name: string;
 }
 
@@ -37,7 +37,7 @@ export interface Piece {
 }
 
 export const KING_TYPES: KingType[] = ["king"];
-export const UNIT_TYPES: UnitType[] = [...HERO_TYPES, ...PAWN_TYPES];
+export const UNIT_TYPES: UnitType[] = [...HERO_TYPES, ...MINION_TYPES];
 
 export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   king: {
@@ -45,7 +45,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     role: "king",
     actions: ["melee", "rally", "walk"],
     armyCost: 0,
-    emoji: "🤴🏻",
+    icon: "🤴🏻",
     name: "King",
   },
   witch: {
@@ -53,15 +53,15 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     role: "unit",
     actions: ["melee", "swap", "walk"],
     armyCost: 3,
-    emoji: "🧙",
+    icon: "🧙",
     name: "Witch",
   },
   ghost: {
     type: "ghost",
     role: "unit",
-    actions: ["scare", "walk"],
+    actions: ["scare", "fly"],
     armyCost: 3,
-    emoji: "👻",
+    icon: "👻",
     name: "Ghost",
   },
   assassin: {
@@ -69,7 +69,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     role: "unit",
     actions: ["melee", "strike", "walk"],
     armyCost: 3,
-    emoji: "🥷",
+    icon: "🥷",
     name: "Assassin",
   },
   soldier: {
@@ -77,7 +77,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     role: "unit",
     actions: ["melee", "walk"],
     armyCost: 1,
-    emoji: "⚔️",
+    icon: "⚔️",
     name: "Soldier",
   },
   archer: {
@@ -85,7 +85,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
     role: "unit",
     actions: ["shoot", "walk"],
     armyCost: 2,
-    emoji: "🏹",
+    icon: "🏹",
     name: "Archer",
   },
 };

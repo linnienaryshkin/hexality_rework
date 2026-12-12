@@ -4,7 +4,7 @@
 
 Hard split: `src/engine` is pure game rules with no DOM, `src/ui` is rendering and input with no game logic, `src/ai` only uses the engine API.
 
-Everything is an **Action**: an id plus arguments (`melee`, `shoot`, `walk`, `endTurn`, `manaSpawn`, ...). Each id has one callback in `HANDLERS` (`engine.ts`) that validates, changes the board and/or meta, and returns follow-up Actions.
+Everything is an **Action**: an id plus arguments (`melee`, `shoot`, `walk`, `endTurn`, `manaSpawn`, ...). Each id has one callback in `ACTIONS` (`actions.ts`) that validates, changes the board and/or meta, and returns follow-up Actions.
 
 ```
 click -> write(log, action) -> step: handler(state, action) -> state' (+ follow-ups written to the log tail)
@@ -19,7 +19,7 @@ meta  = { mana, maxMana, exhaustion, turn, currentPlayer, winner, pickupCooldown
 log   = Action[]                                         append-only
 ```
 
-- The board is data. `replay(start, log)` re-runs every log entry through the handlers. Army setup (`place`) and pickup spawns (`manaSpawn`, hex stored in the `endTurn` Action) are Actions, so replay needs no randomness.
+- The board is data. `replay(start, log)` re-runs every log entry through the `ACTIONS` callbacks. Army setup (`place`) and pickup spawns (`manaSpawn`, hex stored in the `endTurn` Action) are Actions, so replay needs no randomness.
 - A stale or invalid Action is skipped: it stays in the log, the cursor advances, nothing changes.
 - Meta is deliberately outside the board and the log. Pickup collection and king kills or Crown arrivals update it as a side effect of processing, so `replay` rebuilds the board but not mana or the winner (see "What's Missing" in the game design doc).
 

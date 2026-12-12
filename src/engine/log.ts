@@ -4,12 +4,12 @@ import type { Piece, PlayerId } from "./pieces";
 /**
  * Everything that happens is an Action: an id plus its arguments. The log is a plain
  * list of them with two operations, `write` (append) and `read` (by offset). The engine
- * (engine.ts) processes entries in offset order; each id has a callback in handlers.ts
+ * (engine.ts) processes entries in offset order; each id has a callback in ACTIONS (actions.ts)
  * that changes the board and/or meta and may write follow-up Actions.
  * See docs/GAMEDESIGN.md#action-log.
  */
 /** Ids of the actions a player aims at a hex with a piece. */
-type AimedId = "rally" | "melee" | "swap" | "scare" | "strike" | "shoot" | "walk";
+type AimedId = "rally" | "melee" | "swap" | "scare" | "strike" | "shoot" | "walk" | "fly";
 
 type Targeted = AimedId extends infer K
   ? K extends AimedId
@@ -39,11 +39,6 @@ export function write(log: readonly Action[], ...actions: Action[]): Action[] {
 export function read(log: readonly Action[], offset: number): Action | undefined {
   return log[offset];
 }
-
-/** Hard cap on actions processed per `drain`, guarding against trampoline loops. */
-export const MAX_QUEUE_ACTIONS = 100;
-export const PICKUP_MANA = 3;
-export const PICKUP_COOLDOWN = 3;
 
 export const act = (id: AimedId, from: Hex, to: Hex, to2?: Hex): PlayerAction => ({
   id,

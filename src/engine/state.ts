@@ -1,11 +1,13 @@
 import { key } from "./hex";
 import type { Hex } from "./hex";
 import type { Action } from "./log";
-import { Piece, PlayerId } from "./pieces";
+import type { Piece, PlayerId } from "./pieces";
+import { START_MAX_MANA } from "./rules";
+import { PICKUP_COOLDOWN } from "./rules";
 
 /**
- * The board is plain data. It only ever changes through the reducer (see reducer.ts):
- * `board === replay(emptyBoard(stones), log)`.
+ * The board is plain data. It only ever changes through the reducer (see ACTIONS in actions.ts):
+ * `board === replay(start, log)`.
  */
 export interface Board {
   pieces: Map<string, Piece>;
@@ -13,6 +15,8 @@ export interface Board {
   /** Hex key of the mana pickup, if one is on the board. */
   pickup: string | null;
 }
+
+export type WinReason = "crown" | "regicide";
 
 /** Everything that is not the board: resources, clocks and the result. Not part of the log. */
 export interface Meta {
@@ -22,6 +26,8 @@ export interface Meta {
   turn: number;
   currentPlayer: PlayerId;
   winner: PlayerId | null;
+  /** How the game was won: see docs/GAMEDESIGN.md#win-conditions. */
+  winReason: WinReason | null;
   pickupCooldown: number;
   pickupDrought: number;
 }
@@ -44,13 +50,14 @@ export function emptyBoard(stones: Set<string>): Board {
 
 export function createMeta(): Meta {
   return {
-    mana: [1, 1],
-    maxMana: [1, 1],
+    mana: [START_MAX_MANA, START_MAX_MANA],
+    maxMana: [START_MAX_MANA, START_MAX_MANA],
     exhaustion: new Map(),
     turn: 0,
     currentPlayer: 0,
     winner: null,
-    pickupCooldown: 3,
+    winReason: null,
+    pickupCooldown: PICKUP_COOLDOWN,
     pickupDrought: 0,
   };
 }
@@ -85,24 +92,6 @@ export function findPiece(board: Board, pieceId: string): { hex: Hex; piece: Pie
 }
 
 // --- Meta helpers ---
-
-export function spendMana(state: GameState, amount: number): GameState {
-  const mana = [...state.meta.mana] as [number, number];
-  mana[state.meta.currentPlayer] -= amount;
-  return { ...state, meta: { ...state.meta, mana } };
-}
-
-// Keys are "${pieceId}:${actionId}" e.g. "${pieceId}:walk" or "${pieceId}:melee"
-export function recordExhaustion(state: GameState, pieceId: string, actionId: string): GameState {
-  const exhaustion = new Map(state.meta.exhaustion);
-  const k = `${pieceId}:${actionId}`;
-  exhaustion.set(k, (exhaustion.get(k) ?? 0) + 1);
-  return { ...state, meta: { ...state.meta, exhaustion } };
-}
-
-export function exhaustFor(state: GameState, pieceId: string, actionId: string): number {
-  return state.meta.exhaustion.get(`${pieceId}:${actionId}`) ?? 0;
-}
 
 /** Cost of an action for a piece that has already taken `exhausted` actions this turn. */
 export function exhaustCost(base: number, exhausted: number): number {

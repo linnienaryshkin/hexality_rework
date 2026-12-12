@@ -1,6 +1,6 @@
 import { Hex, fromPixel, key, equals } from "../engine/hex";
 import { GameState } from "../engine/state";
-import { getLegalActions, actionAt, act, LegalAction } from "../engine/game";
+import { getLegalActions, actionAt, act, swapPartners, LegalAction } from "../engine/game";
 import type { PlayerAction } from "../engine/game";
 import { playSelect } from "./sound";
 
@@ -89,7 +89,7 @@ function handleClick(h: Hex, game: GameState, input: InputState, handlers: Input
       const witchHex = swapAction.from;
       const firstTarget = input.swapFirstTarget;
       const secondPiece = game.board.pieces.get(key(h));
-      if (secondPiece && !equals(h, firstTarget) && !equals(h, witchHex)) {
+      if (secondPiece && swapPartners(game, witchHex, firstTarget).some((p) => equals(p, h))) {
         const action = act("swap", witchHex, firstTarget, h);
         onAction(action, {
           selected: null,

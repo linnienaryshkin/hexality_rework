@@ -18,13 +18,15 @@ export interface Frame {
 export function framesFor(
   prev: GameState,
   input: PlayerAction
-): { state: GameState; frames: Frame[] } {
+): { state: GameState; frames: Frame[]; accepted: boolean } {
   const frames: Frame[] = [];
-  let state = submitAction(prev, input);
-  if (state === prev) return { state, frames };
+  const submitted = submitAction(prev, input);
+  if (!submitted) return { state: prev, frames, accepted: false };
+  let state = submitted.state;
   let board = prev.board;
-  // The first Action (the input) was already processed by submitAction
-  const first = state.log[prev.log.length];
+  // The input is logged even when rejected, but a skipped one changes and animates nothing
+  if (submitted.skipped) return { state, frames, accepted: false };
+  const first = submitted.action;
   if (state.board !== board)
     frames.push({ action: first, before: board, board: state.board, state });
   board = state.board;
@@ -35,5 +37,5 @@ export function framesFor(
     board = state.board;
     if (state.meta.winner !== null) break;
   }
-  return { state, frames };
+  return { state, frames, accepted: true };
 }

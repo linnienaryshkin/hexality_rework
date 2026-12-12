@@ -2,7 +2,8 @@ import { key } from "../engine/hex";
 import type { Hex } from "../engine/hex";
 import { PIECE_DEFS } from "../engine/pieces";
 import type { PlayerId } from "../engine/pieces";
-import { ACTIONS, CROWN } from "../engine/game";
+import { ACTIONS } from "../engine/game";
+import type { WinReason } from "../engine/state";
 import type { Frame } from "./playback";
 
 export const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
@@ -35,7 +36,7 @@ export function describeFrame(frame: Frame): LogLine | null {
     case "jump": {
       const piece = frame.board.pieces.get(key(a.to));
       if (!piece) return null;
-      const icon = PIECE_DEFS[piece.type].emoji;
+      const icon = PIECE_DEFS[piece.type].icon;
       return {
         html: `${who(piece.owner)} ${icon} jumped ${hexLabel(a.from)} → ${hexLabel(a.to)} ☄️`,
         compact: `${icon} ☄️ jumped`,
@@ -63,10 +64,12 @@ export function describeFrame(frame: Frame): LogLine | null {
       // A targeted ability: the caster stood on `from` before it resolved
       const caster = frame.before.pieces.get(key(a.from));
       if (!caster) return null;
-      const icon = PIECE_DEFS[caster.type].emoji;
+      const icon = PIECE_DEFS[caster.type].icon;
       const label = ACTIONS[a.id].label.toLowerCase();
       const dest =
-        a.id === "walk" ? ` ${hexLabel(a.from)} → ${hexLabel(a.to)}` : ` ${hexLabel(a.to)}`;
+        a.id === "walk" || a.id === "fly"
+          ? ` ${hexLabel(a.from)} → ${hexLabel(a.to)}`
+          : ` ${hexLabel(a.to)}`;
       return {
         html: `${who(caster.owner)} ${icon} ${label}${dest}`,
         compact: `${icon} ${label}`,
@@ -78,11 +81,8 @@ export function describeFrame(frame: Frame): LogLine | null {
 }
 
 /** The line for the Action after which the game ended: a king was killed, or a king reached the Crown. */
-export function describeWin(frame: Frame, winner: PlayerId): LogLine {
-  const king = [...frame.board.pieces.entries()].find(
-    ([, p]) => p.role === "king" && p.owner === winner
-  );
-  const crown = !!king && king[0] === key(CROWN);
+export function describeWin(winner: PlayerId, reason: WinReason | null): LogLine {
+  const crown = reason === "crown";
   return {
     html: crown
       ? `${who(winner)} king reached the center — Crown victory! 👑`

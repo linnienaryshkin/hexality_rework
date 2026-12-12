@@ -64,8 +64,10 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
   targets), `bfsReachable`, `hasLineOfSight`. This is the only place to add or tune an action.
 - `state.ts` - `GameState = { board, meta, log, processed }`. `Board` = `{ pieces, stones, pickup }` (data only);
   `Meta` = mana, maxMana, exhaustion, turn, currentPlayer, winner, pickup cooldown/drought. Pure
-  helpers: `placePiece`, `removePiece`, `pieceAt`, `findPiece` (take a `Board`); `spendMana`,
-  `recordExhaustion`, `exhaustFor`, `exhaustCount` (take a `GameState`). Every helper returns a new value.
+  helpers: `placePiece`, `removePiece`, `pieceAt`, `findPiece` (take a `Board`); `exhaustCost`,
+  `exhaustCount` (take a `GameState`). Every helper returns a new value.
+- `rules.ts` - numbers of the rules in one place (max mana, pickup, army budget, turn clock, queue cap).
+- `army.ts` - army assembly: `randomArmy`, `makePiece`, `START_HEXES`.
 - `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
 - `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `rally`,
   `scare`, `strike`, `swap`, `endTurn`, `place`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
@@ -95,18 +97,18 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 ### Key invariants
 
 - Every board change is an `Action`, written to one FIFO queue and processed by `step`/`drain`; the log is
-  append-only and `replay` re-runs it from an empty state. Never mutate the board outside `reduce`. The log is append-only; the queue
-  is write-only (`ActionQueue.enqueue`). Stale Actions are no-ops (still logged, `reduce` returns null).
+  append-only and `replay` re-runs it from an empty state. Never mutate the board outside an `ACTIONS[id].run` callback. The log is append-only and
+  write-only (`write`). Stale or invalid Actions, player input included, are logged and skipped (`run` returns null).
 - `GameState.board.pieces` is a `Map<string, Piece>` keyed by `"q,r"`; one piece per hex, `placePiece`
-  overwrites. `reduce` checks the destination first; do the same in any new helper.
+  overwrites. `relocate` checks the destination first; do the same in any new helper.
 - Meta (mana, exhaustion, turn, winner, pickup timers) is outside the board and the log; it is updated
-  by player Actions by the Action handlers in `engine.ts`.
+  by player Actions by the `run` callbacks in `actions.ts`.
 - Resource is **mana** (`meta.mana`, `meta.maxMana` per player, max 6; +1 max per turn). Costs escalate per
   piece: `exhaustCost(base, exhausted)` = `base * (exhausted + 1)`, where `exhausted` is the total
   actions that piece has taken this turn (`exhaustCount`). `exhaustion` resets on `endTurn`.
 - A mana pickup spawns randomly on non-special empty hexes; the hex is chosen when ending the turn (`applyAction`) and
-  logged as `spawnPickup`. Collecting is the `collectPickup` Action.
-- A winner is set in `deriveMeta`: a king is killed (regicide), or a king arrives on the Crown hex
+  logged as `manaSpawn`. Collecting is the `manaCollect` Action.
+- A winner (and `meta.winReason`) is set by `killAt` / `crownWin` in `actions.ts`: a king is killed (regicide), or a king arrives on the Crown hex
   by any means (walk, rally, scare, swap, trampoline). Any piece may stand on the Crown; only a king
   arriving there wins. Kings are otherwise ordinary targets.
 - Stones (`GameState.stones`) block BFS pathfinding entirely and are symmetric across the board.

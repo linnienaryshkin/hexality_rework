@@ -4,6 +4,9 @@ import {
   endTurn,
   exhaustCost,
   hasAnyLegalAction,
+  GRACE_MS,
+  MAX_MANA,
+  TURN_TIME_MS,
 } from "../engine/game";
 import type { PlayerAction } from "../engine/game";
 import type { GameState } from "../engine/state";
@@ -23,10 +26,7 @@ import { framesFor } from "./playback";
 import type { Frame } from "./playback";
 import type { LogLine } from "./describe";
 
-const MAX_MANA = 6;
 const LOG_STRIP_LINES = 5;
-const TOTAL_TIME_MS = 5 * 60 * 1000;
-const URGENT_SECONDS = 3;
 /** How long each Action of a chain is on screen before the next one plays. */
 const STEP_MS = 320;
 const LAST_STEP_MS = 220;
@@ -45,7 +45,7 @@ let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 let playbackTimer: ReturnType<typeof setTimeout> | null = null;
 let playing = false;
 
-let playerTimeMs: [number, number] = [TOTAL_TIME_MS, TOTAL_TIME_MS];
+let turnTimeMs = TURN_TIME_MS;
 let clockInterval: ReturnType<typeof setInterval> | null = null;
 let lastTickTime: number = 0;
 let clockRunning = false;
@@ -55,7 +55,8 @@ let noActionsHighlight = false;
 
 let endTurnArmed = false;
 
-function startChessClock() {
+/** Starts the turn clock: when it runs out, the turn ends by itself. */
+function startTurnClock() {
   if (clockInterval) return;
   lastTickTime = performance.now();
   clockRunning = true;
@@ -63,29 +64,16 @@ function startChessClock() {
     const now = performance.now();
     const elapsed = now - lastTickTime;
     lastTickTime = now;
-    const p = gameState.meta.currentPlayer;
-    playerTimeMs[p] = Math.max(0, playerTimeMs[p] - elapsed);
+    turnTimeMs = Math.max(0, turnTimeMs - elapsed);
     renderStrips();
-    if (playerTimeMs[p] <= 0) {
-      stopChessClock();
-      clearAutoEndTimer();
-      cancelPlayback();
-      const winner = (p === 0 ? 1 : 0) as 0 | 1;
-      gameState = { ...gameState, meta: { ...gameState.meta, winner } };
-      shown = gameState;
-      playWin();
-      render();
-      renderStrips();
-      appendLog({
-        html: `<span style="color:${PLAYER_COLOR[winner]}">${PLAYER_LABEL[winner]}</span> wins — opponent ran out of time!`,
-        compact: "⏱ time out",
-        event: true,
-      });
+    if (turnTimeMs <= 0 && !playing) {
+      stopTurnClock();
+      doEndTurn();
     }
   }, 100);
 }
 
-function stopChessClock() {
+function stopTurnClock() {
   if (clockInterval) {
     clearInterval(clockInterval);
     clockInterval = null;
@@ -93,10 +81,9 @@ function stopChessClock() {
   clockRunning = false;
 }
 
-function resetChessClocks() {
-  stopChessClock();
-  playerTimeMs = [TOTAL_TIME_MS, TOTAL_TIME_MS];
-  clearAutoEndTimer();
+function resetTurnClock() {
+  stopTurnClock();
+  turnTimeMs = TURN_TIME_MS;
 }
 
 function clearAutoEndTimer() {
@@ -115,7 +102,7 @@ function startNoActionsAutoEnd() {
     autoEndTimer = null;
     noActionsHighlight = false;
     doEndTurn();
-  }, URGENT_SECONDS * 1000);
+  }, GRACE_MS);
 }
 
 function scheduleAIStep() {
@@ -157,16 +144,17 @@ function getInput() {
 function runAction(action: PlayerAction, newInput: InputState) {
   if (playing) return;
   const before = gameState;
-  const { state, frames } = framesFor(before, action);
+  const { state, frames, accepted } = framesFor(before, action);
 
   inputState = newInput;
-  if (state === before) {
+  // A rejected input is logged by the engine but changes nothing on screen
+  gameState = state;
+  if (!accepted) {
     render();
     return;
   }
-
-  gameState = state;
   disarmOnAction();
+  if (state.meta.turn !== before.meta.turn) resetTurnClock();
 
   if (action.id === "endTurn") {
     appendLog(describeEndTurn(action.player));
@@ -218,6 +206,7 @@ function onFramePlayed(frame: Frame, last: boolean) {
 
   switch (frame.action.id) {
     case "walk":
+    case "fly":
     case "jump":
       playWalk();
       break;
@@ -241,7 +230,7 @@ function onFramePlayed(frame: Frame, last: boolean) {
 
   const winner = gameState.meta.winner;
   if (last && winner !== null) {
-    appendLog(describeWin(frame, winner));
+    appendLog(describeWin(winner, gameState.meta.winReason));
     playWin();
   }
 }
@@ -255,18 +244,18 @@ function cancelPlayback() {
 /** What happens once the board has caught up with the state: clocks, AI, auto end turn. */
 function afterPlayback() {
   if (gameState.meta.winner !== null) {
-    stopChessClock();
+    stopTurnClock();
     clearAutoEndTimer();
     return;
   }
   if (aiEnabled[gameState.meta.currentPlayer]) {
-    stopChessClock();
+    stopTurnClock();
     clearAutoEndTimer();
     scheduleAIStep();
     return;
   }
   clearAutoEndTimer();
-  if (!clockRunning) startChessClock();
+  if (!clockRunning) startTurnClock();
   const p = gameState.meta.currentPlayer;
   if (gameState.meta.mana[p] === 0 || !hasAnyLegalAction(gameState)) {
     startNoActionsAutoEnd();
@@ -323,8 +312,8 @@ function renderStrips() {
   renderManaStrip(strip1, 1, shown, pending);
   renderManaStrip(strip0, 0, shown, pending);
   const active = gameState.meta.currentPlayer;
-  updateClock(clockBtn0, 0, active, playerTimeMs[0]);
-  updateClock(clockBtn1, 1, active, playerTimeMs[1]);
+  updateClock(clockBtn0, 0, active, active === 0 ? turnTimeMs : TURN_TIME_MS);
+  updateClock(clockBtn1, 1, active, active === 1 ? turnTimeMs : TURN_TIME_MS);
 }
 
 function renderManaStrip(
@@ -476,7 +465,7 @@ function updateClock(
   const isActive = player === activePlayer && gameState.meta.winner === null;
   ctx.btn.disabled = !isActive;
 
-  const fraction = timeMs / TOTAL_TIME_MS;
+  const fraction = timeMs / TURN_TIME_MS;
   const offset = CLOCK_CIRC * (1 - fraction);
   ctx.arc.setAttribute("stroke-dashoffset", String(offset));
 
@@ -676,7 +665,7 @@ restartBtn.addEventListener("click", () => {
     aiThinkTimer = null;
   }
   cancelPlayback();
-  resetChessClocks();
+  resetTurnClock();
   resetBoardCache();
   clearLog();
   svg.innerHTML = "";

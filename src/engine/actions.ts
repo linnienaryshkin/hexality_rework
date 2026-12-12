@@ -11,7 +11,8 @@ import {
 } from "./hex";
 import type { Hex } from "./hex";
 import { CROWN, TRAMPOLINE_SOURCES, isOnBoard } from "./board";
-import { PICKUP_COOLDOWN, PICKUP_MANA, jump, manaCollect, manaSpawn } from "./log";
+import { jump, manaCollect, manaSpawn } from "./log";
+import { MAX_MANA, PICKUP_COOLDOWN, PICKUP_MANA } from "./rules";
 import type { Action, PlayerAction } from "./log";
 import { PIECE_DEFS } from "./pieces";
 import type { OverlayKind, Piece, PlayerId } from "./pieces";
@@ -94,7 +95,10 @@ function killAt(s: GameState, h: Hex): GameState {
   if (!dead) return s;
   const next: GameState = { ...s, board: removePiece(s.board, h) };
   if (dead.role === "king" && s.meta.winner === null) {
-    return { ...next, meta: { ...next.meta, winner: (1 - dead.owner) as PlayerId } };
+    return {
+      ...next,
+      meta: { ...next.meta, winner: (1 - dead.owner) as PlayerId, winReason: "regicide" },
+    };
   }
   return next;
 }
@@ -103,7 +107,7 @@ function killAt(s: GameState, h: Hex): GameState {
 function crownWin(s: GameState, h: Hex): GameState {
   const piece = pieceAt(s.board, h);
   if (piece?.role !== "king" || !equals(h, CROWN) || s.meta.winner !== null) return s;
-  return { ...s, meta: { ...s.meta, winner: piece.owner } };
+  return { ...s, meta: { ...s.meta, winner: piece.owner, winReason: "crown" } };
 }
 
 /** What an arrival on `h` triggers: a trampoline jump, or collecting the mana pickup. */
@@ -232,6 +236,17 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     reach: true,
     run: paid((s, a) => relocate(s, a.from, a.to)),
   },
+  /** Like walk, but 2 hexes and over pieces and stones (only the landing hex must be free). */
+  fly: {
+    label: "Fly",
+    cost: 1,
+    range: 2,
+    requiresLos: false,
+    overlay: "walk",
+    target: "empty-hex",
+    accepts: (s, _from, to) => !s.board.stones.has(key(to)),
+    run: paid((s, a) => (distance(a.from, a.to) <= 2 ? relocate(s, a.from, a.to) : null)),
+  },
   /** The caster teleports onto the target hex and kills what is there. */
   strike: {
     label: "Strike",
@@ -248,7 +263,7 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
   rally: {
     label: "Rally",
     cost: 2,
-    range: 2,
+    range: 3,
     requiresLos: true,
     overlay: "support",
     target: "ally-piece",
@@ -284,7 +299,11 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     requiresLos: true,
     overlay: "support",
     target: "any-piece",
-    run: paid((s, a) => (a.to2 ? swapPieces(s, a.to, a.to2) : null)),
+    run: paid((s, a) =>
+      a.to2 && swapPartners(s, a.from, a.to).some((h) => equals(h, a.to2!))
+        ? swapPieces(s, a.to, a.to2)
+        : null
+    ),
   },
 
   // Engine actions
@@ -295,7 +314,7 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
       const m = s.meta;
       const next: PlayerId = m.currentPlayer === 0 ? 1 : 0;
       const maxMana = [...m.maxMana] as [number, number];
-      maxMana[next] = Math.min(6, maxMana[next] + 1);
+      maxMana[next] = Math.min(MAX_MANA, maxMana[next] + 1);
       const mana = [...m.mana] as [number, number];
       mana[next] = maxMana[next];
       let { pickupCooldown, pickupDrought } = m;
@@ -406,12 +425,29 @@ export function targetsOf(
   if (spec.reach) return bfsReachable(state, from, range).map(legal);
 
   const candidates = range === 1 ? neighbors(from) : hexRange(from, range);
-  return candidates
+  const targets = candidates
     .filter((to) => !equals(to, from) && isOnBoard(to))
     .filter((to) => !spec.requiresLos || hasLineOfSight(state, from, to))
     .filter((to) => !spec.target || matchesFilter(state, to, piece, spec.target))
-    .filter((to) => !spec.accepts || spec.accepts(state, from, to))
-    .map(legal);
+    .filter((to) => !spec.accepts || spec.accepts(state, from, to));
+  // Swap exchanges two pieces, so it is only offered when two are in range.
+  if (id === "swap" && targets.length < 2) return [];
+  return targets.map(legal);
+}
+
+/** The second pieces a Swap from `from` on `first` may exchange: in range 3 and in sight. */
+export function swapPartners(state: GameState, from: Hex, first: Hex): Hex[] {
+  const spec = ACTIONS.swap;
+  const caster = pieceAt(state.board, from);
+  if (!caster) return [];
+  return hexRange(from, spec.range ?? 1).filter(
+    (h) =>
+      !equals(h, from) &&
+      !equals(h, first) &&
+      isOnBoard(h) &&
+      hasLineOfSight(state, from, h) &&
+      matchesFilter(state, h, caster, "any-piece")
+  );
 }
 
 // --- Helpers ---

@@ -1,4 +1,5 @@
-import { MAX_QUEUE_ACTIONS, read, write } from "./log";
+import { read, write } from "./log";
+import { MAX_QUEUE_ACTIONS } from "./rules";
 import type { Action, PlayerAction } from "./log";
 import type { GameState } from "./state";
 import { ACTIONS } from "./actions";
@@ -55,13 +56,13 @@ export function enqueue(s: GameState, ...actions: Action[]): GameState {
 
 /**
  * Writes a player Action and processes it once (the part that validates and pays).
- * Returns null if it was invalid or stale: the state is then untouched.
+ * An invalid or stale input is still logged, but skipped: board and meta stay the same.
+ * Returns null only if the game is over or earlier Actions are still pending.
  * The follow-ups stay pending; `drain` (or the UI, step by step) processes them.
  */
-export function submit(s: GameState, action: PlayerAction): GameState | null {
+export function submit(s: GameState, action: PlayerAction): StepResult | null {
   if (s.meta.winner !== null || s.processed < s.log.length) return null;
-  const result = step({ ...s, log: write(s.log, action) });
-  return result && !result.skipped ? result.state : null;
+  return step({ ...s, log: write(s.log, action) });
 }
 
 /** Rebuilds a state by re-running every log entry from `start`. */
