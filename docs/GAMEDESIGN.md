@@ -122,7 +122,7 @@ These two conditions create a tension triangle:
 - Heroes are unique — at most one of each per army. Minions are repeatable — multiple Soldiers and/or Archers allowed.
 - Armies are constrained by total piece budget (each piece has an internal army cost).
 - Both sides get equal budget — composition differs, total value is the same.
-- Army assembly is fully automatic — game starts with armies already generated.
+- Army assembly is fully automatic — the armies are generated at once, then spawn on the board piece by piece (kings first), and play starts after the last spawn.
 
 ### Hex Types
 
@@ -192,7 +192,9 @@ Units are split into **heroes** (unique — at most one per army) and **minions*
 
 ### Action Log
 
-Everything that happens is an Action. The log is a plain list of Actions with two operations: **write** (append to the back) and **read** (by offset). The engine processes entries in offset order. The army setup is the start of the log.
+Everything that happens is an Action. The log is a plain list of Actions with two operations: **write** (append to the back) and **read** (by offset). The engine processes entries in offset order. The army setup is the start of the log: one PieceSpawn per piece, kings first, then the units of both players in turn, then GameStart. The pieces appear one by one, and the game starts only at GameStart, after the last piece has spawned; until then no player Action is accepted.
+
+Every Action in the log carries a timestamp: the time at which it was written.
 
 A player's click writes exactly one Action (e.g. `Melee(from, to)`). Its callback pays the cost, changes the board and may write follow-up Actions (trampoline jump, pickup) to the back of the log.
 
@@ -202,7 +204,8 @@ A player's click writes exactly one Action (e.g. `Melee(from, to)`). Its callbac
 | ------ | ------------ | ---------- |
 | Melee / Shoot / Strike / Scare / Rally / Swap / Walk / Fly (from, to) | Pays the cost and does what its name says. | Player / AI |
 | EndTurn(player, spawn?) | The turn passes. `spawn` is the hex for a new ManaPickup, rolled by the caller so replay never rolls dice. | Player / AI |
-| Place(piece, hex) | A piece appears on an empty hex. | Army setup |
+| PieceSpawn(piece, hex) | A piece appears on an empty hex. | Army setup |
+| GameStart | The setup is over and play begins. Valid once, and only when both kings are on the board. | Army setup |
 | Jump(piece, from, to) | Trampoline: whoever is on the landing hex dies, then the piece lands there. | Arrival on a trampoline |
 | ManaSpawn(hex) | A ManaPickup appears. | EndTurn |
 | ManaCollect(hex, owner) | The ManaPickup is removed and its owner gains +3 mana. | Arrival on the pickup |

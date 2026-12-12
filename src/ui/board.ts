@@ -324,7 +324,7 @@ export function renderBoard(
       const g = buildPieceEl(piece.type, piece.owner, piece.id, hKey, cx, cy, timesUsed);
       pieceLayer!.appendChild(g);
       pieceEls.set(piece.id, g);
-      if (frame?.action.id === "place") fadeIn(g);
+      if (frame?.action.id === "pieceSpawn") fadeIn(g);
     }
   }
 

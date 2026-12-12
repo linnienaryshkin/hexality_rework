@@ -61,7 +61,7 @@ export function enqueue(s: GameState, ...actions: Action[]): GameState {
  * The follow-ups stay pending; `drain` (or the UI, step by step) processes them.
  */
 export function submit(s: GameState, action: PlayerAction): StepResult | null {
-  if (s.meta.winner !== null || s.processed < s.log.length) return null;
+  if (!s.meta.started || s.meta.winner !== null || s.processed < s.log.length) return null;
   return step({ ...s, log: write(s.log, action) });
 }
 

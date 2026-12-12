@@ -14,7 +14,15 @@ import { PIECE_DEFS, OverlayKind } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
 import { attachInput, createInputState, previewAction, InputState } from "./input";
 import { pickAction, Difficulty } from "../ai/greedy";
-import { playWalk, playAttack, playEndTurn, playWin, playSupport, playHexType } from "./sound";
+import {
+  playWalk,
+  playAttack,
+  playEndTurn,
+  playWin,
+  playSupport,
+  playHexType,
+  playSpawn,
+} from "./sound";
 import {
   PLAYER_LABEL,
   PLAYER_COLOR,
@@ -22,7 +30,7 @@ import {
   describeFrame,
   describeWin,
 } from "./describe";
-import { framesFor } from "./playback";
+import { framesFor, framesPending } from "./playback";
 import type { Frame } from "./playback";
 import type { LogLine } from "./describe";
 
@@ -39,6 +47,12 @@ const aiDifficulty: [Difficulty, Difficulty] = ["medium", "medium"];
 let gameState: GameState = createInitialState();
 /** What is on screen. Trails `gameState` while a chain of Actions is animating. */
 let shown: GameState = gameState;
+/** The setup spawns the pieces one by one; play starts only after the last one. */
+function playSetup() {
+  const { state, frames } = framesPending(gameState);
+  gameState = state;
+  playFrames(frames, afterPlayback);
+}
 let inputState: InputState = createInputState();
 let aiThinkTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -220,7 +234,10 @@ function onFramePlayed(frame: Frame, last: boolean) {
     case "rally":
       playSupport();
       break;
+    case "pieceSpawn":
     case "manaSpawn":
+      playSpawn();
+      break;
     case "manaCollect":
       playHexType();
       break;
@@ -674,8 +691,7 @@ restartBtn.addEventListener("click", () => {
   shown = gameState;
   inputState = createInputState();
   render();
-  appendLog(GAME_START);
-  afterPlayback();
+  playSetup();
 });
 settingsPanel.appendChild(restartBtn);
 
@@ -787,8 +803,6 @@ settingsPanel.appendChild(actionLog);
 
 // --- Action Log ---
 
-const GAME_START: LogLine = { html: "Game starts", compact: "⚔ game starts", event: true };
-
 function appendLog(line: LogLine) {
   const modifier = line.event
     ? " event"
@@ -851,4 +865,4 @@ document.addEventListener("keydown", (e) => {
 });
 
 render();
-appendLog(GAME_START);
+playSetup();

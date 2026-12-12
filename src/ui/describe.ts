@@ -29,9 +29,21 @@ export function describeEndTurn(player: PlayerId): LogLine {
 export function describeFrame(frame: Frame): LogLine | null {
   const a = frame.action;
   switch (a.id) {
-    case "place":
     case "endTurn":
       return null;
+
+    case "gameStart":
+      return { html: "Game starts", compact: "⚔ game starts", event: true };
+
+    case "pieceSpawn": {
+      const icon = PIECE_DEFS[a.piece.type].icon;
+      return {
+        html: `${who(a.piece.owner)} ${icon} appeared at ${hexLabel(a.hex)}`,
+        compact: `${icon} appeared`,
+        player: a.piece.owner,
+        event: true,
+      };
+    }
 
     case "jump": {
       const piece = frame.board.pieces.get(key(a.to));

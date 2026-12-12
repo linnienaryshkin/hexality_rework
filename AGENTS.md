@@ -63,14 +63,14 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
   callback that validates, changes board/meta and returns follow-up Actions. Also `targetsOf` (legal
   targets), `bfsReachable`, `hasLineOfSight`. This is the only place to add or tune an action.
 - `state.ts` - `GameState = { board, meta, log, processed }`. `Board` = `{ pieces, stones, pickup }` (data only);
-  `Meta` = mana, maxMana, exhaustion, turn, currentPlayer, winner, pickup cooldown/drought. Pure
+  `Meta` = mana, maxMana, exhaustion, turn, currentPlayer, started, winner, pickup cooldown/drought. Pure
   helpers: `placePiece`, `removePiece`, `pieceAt`, `findPiece` (take a `Board`); `exhaustCost`,
   `exhaustCount` (take a `GameState`). Every helper returns a new value.
 - `rules.ts` - numbers of the rules in one place (max mana, pickup, army budget, turn clock, queue cap).
 - `army.ts` - army assembly: `randomArmy`, `makePiece`, `START_HEXES`.
 - `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
 - `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `rally`,
-  `scare`, `strike`, `swap`, `endTurn`, `place`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
+  `scare`, `strike`, `swap`, `endTurn`, `pieceSpawn`, `gameStart`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
   list with two operations, `write` (append) and `read(offset)`. `PlayerAction` = what a click writes.
 - `engine.ts` - processing: `step` runs the `ACTIONS[id].run` callback of the entry at `state.processed`
   (stale/invalid -> `skipped`) and writes its follow-ups to the log; `drain`, `submit`, `replay`.
@@ -148,7 +148,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 - Files: lowercase single words (`hex.ts`, `log.ts`); tests are `<name>.test.ts` beside source.
 - Functions/variables `camelCase`; types/interfaces `PascalCase`; module constants
   `UPPER_SNAKE_CASE` (`MAX_QUEUE_ACTIONS`, `PIECE_DEFS`, `CROWN`).
-- Action constructors are lowercase verbs (`place`, `move`, `kill`, `swap`). Keys are `"q,r"`; piece-action
+- Action constructors are lowercase verbs (`pieceSpawn`, `move`, `kill`, `swap`). Keys are `"q,r"`; piece-action
   keys are `"${pieceId}:${actionId}"`.
 - Use `from`/`to` for hexes in actions, `owner`/`player` for `PlayerId`.
 
@@ -177,7 +177,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 ## Testing
 
 - Vitest (`describe`/`it`/`expect` imported from `"vitest"`), tests only in `src/engine/*.test.ts`.
-- Build scenarios with a local helper that creates an empty board and `place`s pieces through `enqueue`
+- Build scenarios with a local helper that creates an empty board and `pieceSpawn`s pieces through `enqueue`
   (see `stateWith` in `log.test.ts`), so `replay(log)` matches the board. Check that invariant after
   player Actions. Park kings far away so regicide/Crown wins don't interfere.
 - When changing piece stats or action priority, update/extend `priority.test.ts` and `log.test.ts`.

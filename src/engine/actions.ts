@@ -181,7 +181,8 @@ export interface ActionSpec<K extends ActionId> {
 function paid(body: (s: GameState, a: Aimed) => Outcome | null) {
   return (s: GameState, a: Aimed): Outcome | null => {
     const piece = pieceAt(s.board, a.from);
-    if (!piece || piece.owner !== s.meta.currentPlayer || s.meta.winner !== null) return null;
+    if (!s.meta.started || !piece || piece.owner !== s.meta.currentPlayer) return null;
+    if (s.meta.winner !== null) return null;
     if (!PIECE_DEFS[piece.type].actions.includes(a.id)) return null;
     const cost = exhaustCost(ACTIONS[a.id].cost ?? 0, exhaustCount(s, piece.id));
     if (s.meta.mana[s.meta.currentPlayer] < cost) return null;
@@ -310,7 +311,7 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
   endTurn: {
     label: "End turn",
     run: (s, a) => {
-      if (a.player !== s.meta.currentPlayer) return null;
+      if (!s.meta.started || a.player !== s.meta.currentPlayer) return null;
       const m = s.meta;
       const next: PlayerId = m.currentPlayer === 0 ? 1 : 0;
       const maxMana = [...m.maxMana] as [number, number];
@@ -338,14 +339,26 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     },
   },
 
-  place: {
-    label: "Place",
+  pieceSpawn: {
+    label: "Piece spawn",
     run: (s, a) => {
       const k = key(a.hex);
       if (s.board.pieces.has(k) || s.board.stones.has(k) || findPiece(s.board, a.piece.id)) {
         return null;
       }
       return ok({ ...s, board: placePiece(s.board, a.hex, a.piece) });
+    },
+  },
+
+  /** Ends the setup. Only valid once, and only when both armies have their king on the board. */
+  gameStart: {
+    label: "Game start",
+    run: (s) => {
+      const kings = new Set(
+        [...s.board.pieces.values()].filter((p) => p.role === "king").map((p) => p.owner)
+      );
+      if (s.meta.started || kings.size < 2) return null;
+      return ok({ ...s, meta: { ...s.meta, started: true } });
     },
   },
 

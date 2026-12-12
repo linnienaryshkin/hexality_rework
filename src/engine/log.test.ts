@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { hex, key } from "./hex";
 import type { Hex } from "./hex";
 import { createInitialState, applyAction, getLegalActions } from "./game";
-import { act as actionOf, endTurn, jump, manaCollect, manaSpawn, place, read } from "./log";
+import { act as actionOf, endTurn, jump, manaCollect, manaSpawn, pieceSpawn, read } from "./log";
 import type { Action } from "./log";
 import { enqueue, replay, step } from "./engine";
 import { MAX_QUEUE_ACTIONS } from "./rules";
@@ -19,7 +19,7 @@ function piece(type: Piece["type"], owner: 0 | 1, id: string): Piece {
 /** Meta of the most recent `stateWith`: the start state that replay folds the log over. */
 let startMeta = createMeta();
 
-/** Builds a board from scratch through logged `place` Actions, so `replay(log)` holds. */
+/** Builds a board from scratch through logged `pieceSpawn` Actions, so `replay(log)` holds. */
 function stateWith(
   pieces: [number, number, Piece][],
   opts: { stones?: Hex[]; mana?: number; maxMana?: number; pickup?: Hex; cooldown?: number } = {}
@@ -30,10 +30,11 @@ function stateWith(
     ...createMeta(),
     mana: [m, m] as [number, number],
     maxMana: [opts.maxMana ?? m, opts.maxMana ?? m] as [number, number],
+    started: true,
     pickupCooldown: opts.cooldown ?? 3,
   };
   startMeta = meta;
-  const setup: Action[] = pieces.map(([q, r, p]) => place(p, hex(q, r)));
+  const setup: Action[] = pieces.map(([q, r, p]) => pieceSpawn(p, hex(q, r)));
   if (opts.pickup) setup.push(manaSpawn(opts.pickup));
   return enqueue({ board: emptyBoard(stones), meta, log: [], processed: 0 }, ...setup);
 }
@@ -85,7 +86,7 @@ function run(state: GameState, action: Parameters<typeof applyAction>[1]) {
 /** A rejected input is written to the log and skipped: board and meta stay as they were. */
 function expectRejected(s: GameState, input: Parameters<typeof applyAction>[1]) {
   const next = applyAction(s, input);
-  expect(next.log).toEqual([...s.log, input]);
+  expect(bare(next.log)).toEqual(bare([...s.log, input]));
   expect(next.processed).toBe(s.processed + 1);
   expect(next.board).toBe(s.board);
   expect(next.meta).toBe(s.meta);
@@ -93,6 +94,8 @@ function expectRejected(s: GameState, input: Parameters<typeof applyAction>[1]) 
 }
 
 const at = (s: GameState, q: number, r: number) => s.board.pieces.get(key(hex(q, r)));
+/** Actions without their write timestamp, for exact comparison. */
+const bare = (actions: readonly Action[]) => actions.map(({ at: _at, ...a }) => a);
 const types = (actions: Action[]) => actions.map((a) => a.id);
 
 describe("ghost scare", () => {
@@ -302,7 +305,7 @@ describe("trampolines", () => {
     const s = stateWith([K0, K1, [-2, 1, piece("soldier", 0, "s")]]);
     const { added } = run(s, command([-2, 1], [-3, 1], "walk"));
     expect(types(added)).toEqual(["walk", "jump"]);
-    expect(added[1]).toEqual(jump("s", hex(-3, 1), hex(0, 1)));
+    expect(bare(added)[1]).toEqual(jump("s", hex(-3, 1), hex(0, 1)));
   });
 });
 
@@ -359,7 +362,7 @@ describe("action log (FIFO)", () => {
     const s = stateWith([K0, K1, [-2, 1, piece("soldier", 0, "s")]]);
     const input = command([-2, 1], [-3, 1], "walk");
     const { state, added } = run(s, input);
-    expect(added).toEqual([input, jump("s", hex(-3, 1), hex(0, 1))]);
+    expect(bare(added)).toEqual([input, jump("s", hex(-3, 1), hex(0, 1))]);
     expectReplayMatches(state);
   });
 });
@@ -392,7 +395,7 @@ describe("mana pickup", () => {
   it("spawnPickup is logged with its hex, so replay is deterministic", () => {
     const s = stateWith([K0, K1], { pickup: hex(1, 1) });
     expect(s.board.pickup).toBe("1,1");
-    expect(s.log[s.log.length - 1]).toEqual(manaSpawn(hex(1, 1)));
+    expect(bare(s.log)[s.log.length - 1]).toEqual(manaSpawn(hex(1, 1)));
     expectReplayMatches(s);
   });
 
@@ -417,7 +420,7 @@ describe("mana pickup", () => {
     it("spawns nothing during the cooldown, and ends the turn", () => {
       const s = stateWith([K0, K1], { cooldown: 2 });
       const { state, added } = run(s, endTurn(0));
-      expect(added).toEqual([endTurn(0)]);
+      expect(bare(added)).toEqual([endTurn(0)]);
       expect(state.meta.pickupCooldown).toBe(1);
       expect(state.meta.currentPlayer).toBe(1);
       expect(state.meta.turn).toBe(1);
@@ -428,10 +431,25 @@ describe("mana pickup", () => {
 });
 
 describe("initial setup", () => {
-  it("is the start of the log: place Actions only, and replays to the board", () => {
-    const s = createInitialState();
+  it("is the start of the log: pieceSpawn Actions only, kings first, played one by one", () => {
+    const fresh = createInitialState();
+    expect(fresh.board.pieces.size).toBe(0);
+    expect(fresh.log.slice(0, 2).map((a) => a.id === "pieceSpawn" && a.piece.role)).toEqual([
+      "king",
+      "king",
+    ]);
+    // Input is refused until every piece has spawned
+    expect(applyAction(fresh, endTurn(0))).toBe(fresh);
+    const first = step(fresh)!.state;
+    expect(first.board.pieces.size).toBe(1);
+    expect(first.meta.started).toBe(false);
+    const s = enqueue(fresh);
     expect(s.log.length).toBeGreaterThan(2);
-    expect(s.log.every((a) => a.id === "place")).toBe(true);
+    expect(s.log.slice(0, -1).every((a) => a.id === "pieceSpawn")).toBe(true);
+    expect(s.log[s.log.length - 1].id).toBe("gameStart");
+    expect(s.meta.started).toBe(true);
+    expect(fresh.meta.started).toBe(false);
+    expect(s.log.every((a) => typeof a.at === "number")).toBe(true);
     expectReplayMatches(s);
     const kings = [...s.board.pieces.values()].filter((p) => p.role === "king");
     expect(kings.map((k) => k.owner).sort()).toEqual([0, 1]);
@@ -487,8 +505,8 @@ describe("swap", () => {
 describe("army setup", () => {
   it("never places a unit on a stone", () => {
     for (let i = 0; i < 30; i++) {
-      const s = createInitialState();
-      const placed = s.log.filter((a) => a.id === "place").length;
+      const s = enqueue(createInitialState());
+      const placed = s.log.filter((a) => a.id === "pieceSpawn").length;
       expect(s.board.pieces.size).toBe(placed);
     }
   });

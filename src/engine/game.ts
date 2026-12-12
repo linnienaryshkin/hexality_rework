@@ -7,9 +7,9 @@ import { PICKUP_SPAWN_BASE, PICKUP_SPAWN_INCREMENT } from "./rules";
 import { targetsOf } from "./actions";
 import type { Aimed } from "./actions";
 import { boardHexes, makeStones, SPECIAL_HEX_KEYS } from "./board";
-import { endTurn as endTurnAction, place } from "./log";
+import { endTurn as endTurnAction, gameStart, pieceSpawn, write } from "./log";
 import type { Action, PlayerAction } from "./log";
-import { drain, enqueue, submit } from "./engine";
+import { drain, submit } from "./engine";
 import type { StepResult } from "./engine";
 
 export interface LegalAction {
@@ -37,26 +37,33 @@ export { exhaustCost } from "./state";
 export { ACTIONS, swapPartners } from "./actions";
 export type { WinReason } from "./state";
 
-/** Builds a new game. The army setup is the start of the log: one `place` Action per piece. */
+/**
+ * Builds a new game: an empty board whose log holds the army setup, one `pieceSpawn` per piece,
+ * kings first, then units alternating between the players, and a final `gameStart`. Nothing is processed yet: the
+ * pieces appear one by one as the engine steps through the log (`step`/`drain`), and the game
+ * starts only at `gameStart`, once all of them are on the board (`meta.started`).
+ */
 export function createInitialState(): GameState {
-  const setup: Action[] = [];
+  const armies: Army[] = [randomArmy(), randomArmy()];
+  const setup: Action[] = [
+    pieceSpawn(makePiece("king", 0, 0), START_HEXES[0][0]),
+    pieceSpawn(makePiece("king", 1, 0), START_HEXES[1][0]),
+  ];
+  const most = Math.max(armies[0].units.length, armies[1].units.length);
+  for (let i = 0; i < most; i++) {
+    for (const owner of [0, 1] as PlayerId[]) {
+      const type = armies[owner].units[i];
+      if (type) setup.push(pieceSpawn(makePiece(type, owner, i), START_HEXES[owner][i + 1]));
+    }
+  }
+  setup.push(gameStart());
 
-  const draft = (army: Army, owner: PlayerId, positions: Hex[]) => {
-    setup.push(place(makePiece(army.king, owner, 0), positions[0]));
-    army.units.forEach((type, i) => {
-      setup.push(place(makePiece(type, owner, i), positions[i + 1]));
-    });
-  };
-  draft(randomArmy(), 0, START_HEXES[0]);
-  draft(randomArmy(), 1, START_HEXES[1]);
-
-  const empty: GameState = {
+  return {
     board: emptyBoard(makeStones()),
     meta: createMeta(),
-    log: [],
+    log: write([], ...setup),
     processed: 0,
   };
-  return enqueue(empty, ...setup);
 }
 
 // --- Legal actions ---
@@ -68,7 +75,7 @@ export function createInitialState(): GameState {
  */
 export function getLegalActions(state: GameState, from: Hex): LegalAction[] {
   const piece = pieceAt(state.board, from);
-  if (!piece || piece.owner !== state.meta.currentPlayer) return [];
+  if (!state.meta.started || !piece || piece.owner !== state.meta.currentPlayer) return [];
 
   const def = PIECE_DEFS[piece.type];
   const actions: LegalAction[] = [];

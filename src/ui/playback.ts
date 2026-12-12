@@ -39,3 +39,18 @@ export function framesFor(
   }
   return { state, frames, accepted: true };
 }
+
+/** Frames for the Actions already written to the log but not yet processed (the army setup). */
+export function framesPending(prev: GameState): { state: GameState; frames: Frame[] } {
+  const frames: Frame[] = [];
+  let state = prev;
+  let board = prev.board;
+  for (let r = step(state); r; r = step(state)) {
+    state = r.state;
+    if (r.skipped || (state.board === board && r.action.id !== "gameStart")) continue;
+    frames.push({ action: r.action, before: board, board: state.board, state });
+    board = state.board;
+    if (state.meta.winner !== null) break;
+  }
+  return { state, frames };
+}

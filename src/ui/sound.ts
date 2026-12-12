@@ -130,3 +130,20 @@ export function playWin() {
     osc.stop(t + 0.3);
   });
 }
+
+/** Anything appears (a piece or a mana pickup): a single bubble pop, a sine gliding up from 300 to 900 Hz. */
+export function playSpawn() {
+  const ac = getCtx();
+  const t = ac.currentTime;
+  const g = gain(ac, 0);
+  const osc = ac.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(300, t);
+  osc.frequency.exponentialRampToValueAtTime(900, t + 0.12);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.22, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  osc.connect(g);
+  osc.start(t);
+  osc.stop(t + 0.13);
+}

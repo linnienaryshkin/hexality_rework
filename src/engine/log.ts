@@ -20,19 +20,25 @@ type Targeted = AimedId extends infer K
 /** Actions a player (or the AI) may write. */
 export type PlayerAction = Targeted | { id: "endTurn"; player: PlayerId; spawn?: Hex };
 
-export type Action =
+type ActionBody =
   | PlayerAction
-  | { id: "place"; piece: Piece; hex: Hex }
+  | { id: "pieceSpawn"; piece: Piece; hex: Hex }
   /** Trampoline jump; whoever stands on the landing hex dies. */
   | { id: "jump"; pieceId: string; from: Hex; to: Hex }
   | { id: "manaSpawn"; hex: Hex }
-  | { id: "manaCollect"; hex: Hex; owner: PlayerId };
+  | { id: "manaCollect"; hex: Hex; owner: PlayerId }
+  /** The setup is over: all armies have spawned and play begins. */
+  | { id: "gameStart" };
+
+/** Every Action in the log carries the time (ms since epoch) at which it was written. */
+export type Action = ActionBody & { at?: number };
 
 export type ActionOf<K extends Action["id"]> = Extract<Action, { id: K }>;
 
-/** Append to the back of the log. */
+/** Append to the back of the log, stamping each Action with the time it is written. */
 export function write(log: readonly Action[], ...actions: Action[]): Action[] {
-  return [...log, ...actions];
+  const now = Date.now();
+  return [...log, ...actions.map((a) => ({ ...a, at: a.at ?? now }))];
 }
 
 /** The entry at `offset`, if any. */
@@ -52,7 +58,7 @@ export const endTurn = (player: PlayerId, spawn?: Hex): PlayerAction => ({
   player,
   ...(spawn ? { spawn } : {}),
 });
-export const place = (piece: Piece, hex: Hex): Action => ({ id: "place", piece, hex });
+export const pieceSpawn = (piece: Piece, hex: Hex): Action => ({ id: "pieceSpawn", piece, hex });
 export const jump = (pieceId: string, from: Hex, to: Hex): Action => ({
   id: "jump",
   pieceId,
@@ -65,3 +71,4 @@ export const manaCollect = (hex: Hex, owner: PlayerId): Action => ({
   hex,
   owner,
 });
+export const gameStart = (): Action => ({ id: "gameStart" });

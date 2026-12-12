@@ -25,6 +25,8 @@ export interface Meta {
   exhaustion: Map<string, number>;
   turn: number;
   currentPlayer: PlayerId;
+  /** False while the armies are still spawning; no player Action is accepted until true. */
+  started: boolean;
   winner: PlayerId | null;
   /** How the game was won: see docs/GAMEDESIGN.md#win-conditions. */
   winReason: WinReason | null;
@@ -55,6 +57,7 @@ export function createMeta(): Meta {
     exhaustion: new Map(),
     turn: 0,
     currentPlayer: 0,
+    started: false,
     winner: null,
     winReason: null,
     pickupCooldown: PICKUP_COOLDOWN,
