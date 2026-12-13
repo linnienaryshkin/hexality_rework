@@ -48,7 +48,7 @@ Hard split: the engine has zero DOM knowledge, the UI has zero game logic.
 ```
 src/engine/   pure game rules (no DOM, no side effects except Math.random in setup/endTurn)
 src/ai/       greedy.ts - minimax-style AI (easy/medium/hard depth 1/2/3), uses engine API only
-src/ui/       DOM/SVG rendering, input, sound (imperative, no framework)
+src/web/      DOM/SVG rendering, input, sound (imperative, no framework)
 docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 ```
 
@@ -70,7 +70,7 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 - `army.ts` - army assembly: `randomArmy`, `makePiece`, `START_HEXES`.
 - `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
 - `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `rally`,
-  `scare`, `strike`, `swap`, `endTurn`, `pieceSpawn`, `gameStart`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
+  `scare`, `strike`, `swap`, `endTurn`, `pieceSpawn`, `gameStart`, `gameEnd`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
   list with two operations, `write` (append) and `read(offset)`. `PlayerAction` = what a click writes.
 - `engine.ts` - processing: `step` runs the `ACTIONS[id].run` callback of the entry at `state.processed`
   (stale/invalid -> `skipped`) and writes its follow-ups to the log; `drain`, `submit`, `replay`.
@@ -79,7 +79,7 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
   (write a `PlayerAction` and process), `hasAnyLegalAction`. The end-turn pickup roll happens here
   and its hex is stored in the `endTurn` Action, so replay is deterministic.
 
-### UI (`src/ui/`)
+### Web client (`src/web/`)
 
 - `app.ts` - entry point; builds DOM imperatively. `gameState` is authoritative and already resolved;
   `shown` is what is on screen. `runAction` applies a `PlayerAction` and `playFrames` plays the frames
@@ -130,7 +130,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 - Use `import type { ... }` for type-only imports (preferred in new code). Value and type imports
   from the same module may be on separate lines (see `state.ts`).
 - Order: sibling/parent engine imports first; no enforced sorting, keep groups tidy.
-- `ui/` and `ai/` may import from `engine/`; `engine/` must never import from `ui/` or `ai/`.
+- `web/` and `ai/` may import from `engine/`; `engine/` must never import from `web/` or `ai/`.
 - `game.ts` re-exports some `board.ts` symbols (e.g. `CROWN`); UI/AI should import via `game.ts`.
 
 ### Types
@@ -156,7 +156,7 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 - Never mutate `GameState`. Copy `Map`/`Set`/arrays (`new Map(state.board)`) and return
   `{ ...state, ... }`. Add new state transitions as pure helpers in `state.ts`.
-- Keep game logic out of `ui/`; if the UI needs a derived fact, expose a function from `engine/`.
+- Keep game logic out of `web/`; if the UI needs a derived fact, expose a function from `engine/`.
 - Avoid new sources of randomness in the engine; existing `Math.random` use is in setup and pickup
   spawning only. Tests must not depend on random pickups (set `manaPickup: null`).
 
@@ -188,6 +188,6 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 1. Add the id to the `Action` union in `log.ts` (and `AimedId` there if a piece aims it; `PieceType` in `pieces.ts` for a new piece).
 2. Add one entry to `ACTIONS` in `actions.ts`: label, stats (`cost`, `range`, ...) if a piece can take it, and `run`.
 3. List the id in the `actions` of the pieces that have it, in priority order (`PIECE_DEFS`).
-4. Add sounds/overlays in `ui/` only if a new `OverlayKind` is introduced; update the AI evaluation
+4. Add sounds/overlays in `web/` only if a new `OverlayKind` is introduced; update the AI evaluation
    in `ai/greedy.ts` if scoring should change.
 5. Update `docs/GAMEDESIGN.md`, add tests, run all quality gates.

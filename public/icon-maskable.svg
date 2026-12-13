@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#110900"/>
+  <polygon points="256,126 387,201 387,351 256,426 125,351 125,201" fill="#2a1400" stroke="#c89830" stroke-width="12"/>
+  <text x="256" y="320" font-size="150" text-anchor="middle">⚔️</text>
+</svg>

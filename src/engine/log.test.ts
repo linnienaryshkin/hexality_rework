@@ -324,7 +324,7 @@ describe("action log (FIFO)", () => {
     expect(read(s.log, 99)).toBeUndefined();
   });
 
-  it("a winner halts processing: pending Actions stay unprocessed", () => {
+  it("a winner ends the game: gameEnd closes the log, later Actions are skipped", () => {
     const s = stateWith([
       [0, 1, piece("king", 0, "0-king-0")],
       K1,
@@ -332,8 +332,15 @@ describe("action log (FIFO)", () => {
     ]);
     const state = enqueue(s, jump("b", hex(-3, 1), hex(0, 1)), manaSpawn(hex(1, 1)));
     expect(state.meta.winner).toBe(1);
-    expect(state.processed).toBe(s.log.length + 1);
+    expect(state.meta.ended).toBe(true);
+    expect(state.log[state.log.length - 1]).toMatchObject({
+      id: "gameEnd",
+      winner: 1,
+      reason: "regicide",
+    });
+    expect(state.processed).toBe(state.log.length);
     expect(state.board.pickup).toBeNull();
+    expect(replay(s, state.log).meta.ended).toBe(true);
   });
 
   it("stale Actions are skipped: step reports it, the board is unchanged", () => {

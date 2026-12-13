@@ -28,6 +28,8 @@ export interface Meta {
   /** False while the armies are still spawning; no player Action is accepted until true. */
   started: boolean;
   winner: PlayerId | null;
+  /** True once `gameEnd` is processed: the game is over and nothing else runs. */
+  ended: boolean;
   /** How the game was won: see docs/GAMEDESIGN.md#win-conditions. */
   winReason: WinReason | null;
   pickupCooldown: number;
@@ -59,6 +61,7 @@ export function createMeta(): Meta {
     currentPlayer: 0,
     started: false,
     winner: null,
+    ended: false,
     winReason: null,
     pickupCooldown: PICKUP_COOLDOWN,
     pickupDrought: 0,

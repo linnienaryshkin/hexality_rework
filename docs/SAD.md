@@ -2,7 +2,7 @@
 
 ## Application Architecture
 
-Hard split: `src/engine` is pure game rules with no DOM, `src/ui` is rendering and input with no game logic, `src/ai` only uses the engine API.
+Hard split: `src/engine` is pure game rules with no DOM, `src/web` is rendering and input with no game logic, `src/ai` only uses the engine API.
 
 Everything is an **Action**: an id plus arguments (`melee`, `shoot`, `walk`, `endTurn`, `manaSpawn`, ...). Each id has one callback in `ACTIONS` (`actions.ts`) that validates, changes the board and/or meta, and returns follow-up Actions.
 
@@ -32,3 +32,15 @@ log   = Action[]                                         append-only
 - **Framework**: None — vanilla TS + DOM
 - **Build**: Vite
 - **Testing**: Vitest
+
+### PWA
+
+The game is an installable, offline-capable PWA. Files: `public/manifest.webmanifest`, `public/icon.svg`, `public/icon-maskable.svg`, `public/sw.js`, and `src/web/pwa.ts` (registers the worker in production builds only).
+
+Caveats:
+
+- **Icons are SVG only.** Some platforms (notably iOS home screen, some Android installers) want PNG icons at 192 and 512 px. Add PNGs to `public/` and list them in the manifest if needed.
+- **Cache version.** `CACHE` in `public/sw.js` (`hexality-v1`) must be bumped when the precache list changes, so old caches are dropped on activate.
+- **Caching strategy.** Navigations are network-first (falling back to the cached `/`); other same-origin GETs are stale-while-revalidate, so a new build can show up one reload late.
+- **Absolute paths.** The manifest, worker registration and precache use root paths (`/`), matching `base: "/"` in `vite.config.ts`. Changing `base` (e.g. a subpath deploy) requires updating them.
+- **No service worker in dev.** Registration is skipped outside production; test with `npm run build && npm run preview`.

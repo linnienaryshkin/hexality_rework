@@ -1,4 +1,4 @@
-import { read, write } from "./log";
+import { gameEnd, read, write } from "./log";
 import { MAX_QUEUE_ACTIONS } from "./rules";
 import type { Action, PlayerAction } from "./log";
 import type { GameState } from "./state";
@@ -15,23 +15,31 @@ export interface StepResult {
   skipped: boolean;
 }
 
-/** True while there are written but unprocessed Actions and the game is not over. */
+/** True while there are written but unprocessed Actions and the game has not ended (`gameEnd`). */
 export function hasPending(s: GameState): boolean {
-  return s.processed < s.log.length && s.meta.winner === null;
+  return s.processed < s.log.length && !s.meta.ended;
 }
 
 /**
  * Processes the Action at the `processed` offset. A stale or invalid Action is skipped
  * (the cursor still advances). Follow-ups are written to the back of the log, so
  * processing is FIFO. Returns null when nothing is pending.
+ * When an Action sets the winner, `gameEnd` is written and every Action before it is skipped,
+ * so the log always finishes with `gameEnd`.
  */
 export function step(s: GameState): StepResult | null {
   const action = read(s.log, s.processed);
   if (!action) return null;
   const run = ACTIONS[action.id].run as (s: GameState, a: Action) => Outcome | null;
-  const outcome = run(s, action);
+  const over = s.meta.winner !== null && action.id !== "gameEnd";
+  const outcome = over ? null : run(s, action);
   const base = outcome ? outcome.state : s;
-  const log = outcome ? write(base.log, ...outcome.follow) : base.log;
+  const { winner, winReason } = base.meta;
+  const follow =
+    s.meta.winner === null && winner !== null && winReason
+      ? [gameEnd(winner, winReason)]
+      : (outcome?.follow ?? []);
+  const log = outcome ? write(base.log, ...follow) : base.log;
   return {
     state: { ...base, log, processed: s.processed + 1 },
     offset: s.processed,
@@ -40,7 +48,7 @@ export function step(s: GameState): StepResult | null {
   };
 }
 
-/** Steps until nothing is pending, a winner is set, or MAX_QUEUE_ACTIONS were processed. */
+/** Steps until nothing is pending, the game has ended, or MAX_QUEUE_ACTIONS were processed. */
 export function drain(s: GameState): GameState {
   let state = s;
   for (let n = 0; n < MAX_QUEUE_ACTIONS && hasPending(state); n++) {

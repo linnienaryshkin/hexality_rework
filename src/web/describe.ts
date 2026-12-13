@@ -32,6 +32,9 @@ export function describeFrame(frame: Frame): LogLine | null {
     case "endTurn":
       return null;
 
+    case "gameEnd":
+      return describeWin(a.winner, a.reason);
+
     case "gameStart":
       return { html: "Game starts", compact: "⚔ game starts", event: true };
 

@@ -23,16 +23,13 @@ import {
   playHexType,
   playSpawn,
 } from "./sound";
-import {
-  PLAYER_LABEL,
-  PLAYER_COLOR,
-  describeEndTurn,
-  describeFrame,
-  describeWin,
-} from "./describe";
+import { PLAYER_LABEL, PLAYER_COLOR, describeEndTurn, describeFrame } from "./describe";
 import { framesFor, framesPending } from "./playback";
 import type { Frame } from "./playback";
 import type { LogLine } from "./describe";
+import { registerServiceWorker } from "./pwa";
+
+registerServiceWorker();
 
 const LOG_STRIP_LINES = 5;
 /** How long each Action of a chain is on screen before the next one plays. */
@@ -196,7 +193,7 @@ function playFrames(frames: Frame[], done: () => void) {
     shown = { ...gameState, board: frame.board, meta };
     renderBoard(svg, shown, inputState, frame);
     renderStrips();
-    onFramePlayed(frame, last);
+    onFramePlayed(frame);
 
     playbackTimer = setTimeout(
       () => {
@@ -214,7 +211,7 @@ function playFrames(frames: Frame[], done: () => void) {
 }
 
 /** Log line and sound for one Action, played in sync with its animation. */
-function onFramePlayed(frame: Frame, last: boolean) {
+function onFramePlayed(frame: Frame) {
   const line = describeFrame(frame);
   if (line) appendLog(line);
 
@@ -241,14 +238,11 @@ function onFramePlayed(frame: Frame, last: boolean) {
     case "manaCollect":
       playHexType();
       break;
+    case "gameEnd":
+      playWin();
+      break;
     default:
       break;
-  }
-
-  const winner = gameState.meta.winner;
-  if (last && winner !== null) {
-    appendLog(describeWin(winner, gameState.meta.winReason));
-    playWin();
   }
 }
 

@@ -208,7 +208,16 @@ const pullHex = (s: GameState, from: Hex, to: Hex): Hex | null => {
 };
 
 export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
-  // Player actions, in no particular order: a piece's own list sets click priority.
+  walk: {
+    label: "Walk",
+    cost: 1,
+    range: 1,
+    requiresLos: false,
+    overlay: "walk",
+    target: "empty-hex",
+    reach: true,
+    run: paid((s, a) => relocate(s, a.from, a.to)),
+  },
   melee: {
     label: "Melee",
     cost: 1,
@@ -227,15 +236,19 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     target: "enemy-piece",
     run: kill,
   },
-  walk: {
-    label: "Walk",
-    cost: 1,
-    range: 1,
-    requiresLos: false,
-    overlay: "walk",
-    target: "empty-hex",
-    reach: true,
-    run: paid((s, a) => relocate(s, a.from, a.to)),
+  /** Pull an ally one hex toward the caster. */
+  rally: {
+    label: "Rally",
+    cost: 2,
+    range: 3,
+    requiresLos: true,
+    overlay: "support",
+    target: "ally-piece",
+    accepts: (s, from, to) => pullHex(s, from, to) !== null,
+    run: paid((s, a) => {
+      const pull = pieceAt(s.board, a.to) ? pullHex(s, a.from, a.to) : null;
+      return pull ? relocate(s, a.to, pull) : null;
+    }),
   },
   /** Like walk, but 2 hexes and over pieces and stones (only the landing hex must be free). */
   fly: {
@@ -259,20 +272,6 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     run: paid((s, a) =>
       pieceAt(s.board, a.to) ? then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to)) : null
     ),
-  },
-  /** Pull an ally one hex toward the caster. */
-  rally: {
-    label: "Rally",
-    cost: 2,
-    range: 3,
-    requiresLos: true,
-    overlay: "support",
-    target: "ally-piece",
-    accepts: (s, from, to) => pullHex(s, from, to) !== null,
-    run: paid((s, a) => {
-      const pull = pieceAt(s.board, a.to) ? pullHex(s, a.from, a.to) : null;
-      return pull ? relocate(s, a.to, pull) : null;
-    }),
   },
   /** The target flees one hex directly away; crushed by an edge, a stone, or another piece. */
   scare: {
@@ -349,29 +348,6 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
       return ok({ ...s, board: placePiece(s.board, a.hex, a.piece) });
     },
   },
-
-  /** Ends the setup. Only valid once, and only when both armies have their king on the board. */
-  gameStart: {
-    label: "Game start",
-    run: (s) => {
-      const kings = new Set(
-        [...s.board.pieces.values()].filter((p) => p.role === "king").map((p) => p.owner)
-      );
-      if (s.meta.started || kings.size < 2) return null;
-      return ok({ ...s, meta: { ...s.meta, started: true } });
-    },
-  },
-
-  /** Trampoline: kills whoever is on the landing hex, then relocates. */
-  jump: {
-    label: "Jump",
-    run: (s, a) => {
-      const piece = pieceAt(s.board, a.from);
-      if (!piece || piece.id !== a.pieceId) return null;
-      return then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to));
-    },
-  },
-
   manaSpawn: {
     label: "Mana spawn",
     run: (s, a) => {
@@ -384,7 +360,6 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
       });
     },
   },
-
   manaCollect: {
     label: "Mana collect",
     run: (s, a) => {
@@ -396,6 +371,35 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
         board: { ...s.board, pickup: null },
         meta: { ...s.meta, mana, pickupCooldown: PICKUP_COOLDOWN, pickupDrought: 0 },
       });
+    },
+  },
+  /** Trampoline: kills whoever is on the landing hex, then relocates. */
+  jump: {
+    label: "Jump",
+    run: (s, a) => {
+      const piece = pieceAt(s.board, a.from);
+      if (!piece || piece.id !== a.pieceId) return null;
+      return then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to));
+    },
+  },
+
+  /** Ends the setup. Only valid once, and only when both armies have their king on the board. */
+  gameStart: {
+    label: "Game start",
+    run: (s) => {
+      const kings = new Set(
+        [...s.board.pieces.values()].filter((p) => p.role === "king").map((p) => p.owner)
+      );
+      if (s.meta.started || kings.size < 2) return null;
+      return ok({ ...s, meta: { ...s.meta, started: true } });
+    },
+  },
+  /** Ends the game. Written by `step` right after a winner is set; valid once. */
+  gameEnd: {
+    label: "Game end",
+    run: (s, a) => {
+      if (s.meta.ended || s.meta.winner !== a.winner) return null;
+      return ok({ ...s, meta: { ...s.meta, ended: true } });
     },
   },
 };

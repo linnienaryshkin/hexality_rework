@@ -1,5 +1,6 @@
 import type { Hex } from "./hex";
 import type { Piece, PlayerId } from "./pieces";
+import type { WinReason } from "./state";
 
 /**
  * Everything that happens is an Action: an id plus its arguments. The log is a plain
@@ -28,7 +29,9 @@ type ActionBody =
   | { id: "manaSpawn"; hex: Hex }
   | { id: "manaCollect"; hex: Hex; owner: PlayerId }
   /** The setup is over: all armies have spawned and play begins. */
-  | { id: "gameStart" };
+  | { id: "gameStart" }
+  /** Written by the engine when a king dies or reaches the Crown; the last Action processed. */
+  | { id: "gameEnd"; winner: PlayerId; reason: WinReason };
 
 /** Every Action in the log carries the time (ms since epoch) at which it was written. */
 export type Action = ActionBody & { at?: number };
@@ -72,3 +75,8 @@ export const manaCollect = (hex: Hex, owner: PlayerId): Action => ({
   owner,
 });
 export const gameStart = (): Action => ({ id: "gameStart" });
+export const gameEnd = (winner: PlayerId, reason: WinReason): Action => ({
+  id: "gameEnd",
+  winner,
+  reason,
+});

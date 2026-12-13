@@ -12,7 +12,7 @@ export interface Frame {
 
 /**
  * Plays `input` through the engine one log entry at a time and collects a frame per Action
- * that changed the board. Skipped Actions and board-neutral ones (end turn) get no frame.
+ * that changed the board, plus `gameEnd`. Skipped Actions and board-neutral ones (end turn) get no frame.
  * The engine keeps no history, so this is the only way to see the steps in between.
  */
 export function framesFor(
@@ -32,10 +32,9 @@ export function framesFor(
   board = state.board;
   for (let r = step(state); r; r = step(state)) {
     state = r.state;
-    if (r.skipped || state.board === board) continue;
+    if (r.skipped || (state.board === board && r.action.id !== "gameEnd")) continue;
     frames.push({ action: r.action, before: board, board: state.board, state });
     board = state.board;
-    if (state.meta.winner !== null) break;
   }
   return { state, frames, accepted: true };
 }
@@ -47,10 +46,13 @@ export function framesPending(prev: GameState): { state: GameState; frames: Fram
   let board = prev.board;
   for (let r = step(state); r; r = step(state)) {
     state = r.state;
-    if (r.skipped || (state.board === board && r.action.id !== "gameStart")) continue;
+    if (
+      r.skipped ||
+      (state.board === board && r.action.id !== "gameStart" && r.action.id !== "gameEnd")
+    )
+      continue;
     frames.push({ action: r.action, before: board, board: state.board, state });
     board = state.board;
-    if (state.meta.winner !== null) break;
   }
   return { state, frames };
 }

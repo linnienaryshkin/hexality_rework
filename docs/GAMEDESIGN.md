@@ -206,6 +206,7 @@ A player's click writes exactly one Action (e.g. `Melee(from, to)`). Its callbac
 | EndTurn(player, spawn?) | The turn passes. `spawn` is the hex for a new ManaPickup, rolled by the caller so replay never rolls dice. | Player / AI |
 | PieceSpawn(piece, hex) | A piece appears on an empty hex. | Army setup |
 | GameStart | The setup is over and play begins. Valid once, and only when both kings are on the board. | Army setup |
+| GameEnd | A king died or reached the Crown: the game is over. The engine writes it right after the winning Action; it is the last entry of the log, and anything still pending after it is skipped. | Win condition |
 | Jump(piece, from, to) | Trampoline: whoever is on the landing hex dies, then the piece lands there. | Arrival on a trampoline |
 | ManaSpawn(hex) | A ManaPickup appears. | EndTurn |
 | ManaCollect(hex, owner) | The ManaPickup is removed and its owner gains +3 mana. | Arrival on the pickup |
