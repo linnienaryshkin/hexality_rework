@@ -94,11 +94,15 @@ function killAt(s: GameState, h: Hex): GameState {
   const dead = pieceAt(s.board, h);
   if (!dead) return s;
   const next: GameState = { ...s, board: removePiece(s.board, h) };
-  if (dead.role === "king" && s.meta.winner === null) {
-    return {
-      ...next,
-      meta: { ...next.meta, winner: (1 - dead.owner) as PlayerId, winReason: "regicide" },
-    };
+  if (s.meta.winner !== null) return next;
+  const winner = (1 - dead.owner) as PlayerId;
+  if (dead.role === "king") {
+    return { ...next, meta: { ...next.meta, winner, winReason: "regicide" } };
+  }
+  // Annihilation: the owner has no pieces left (only reachable on boards without a king).
+  const survivors = [...next.board.pieces.values()].some((p) => p.owner === dead.owner);
+  if (!survivors) {
+    return { ...next, meta: { ...next.meta, winner, winReason: "annihilation" } };
   }
   return next;
 }

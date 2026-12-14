@@ -554,3 +554,24 @@ describe("invalid player actions", () => {
     expectRejected(s, command([0, 3], [0, 2], "walk"));
   });
 });
+
+describe("annihilation", () => {
+  it("wins when the last piece of a side dies (no kings on the board)", () => {
+    const s = stateWith([
+      [0, 0, piece("soldier", 0, "a")],
+      [0, 1, piece("soldier", 1, "b")],
+    ]);
+    const next = act(s, [0, 0], [0, 1], "melee");
+    expect(next.meta.winner).toBe(0);
+    expect(next.meta.winReason).toBe("annihilation");
+  });
+
+  it("does not win while the loser still has a piece", () => {
+    const s = stateWith([
+      [0, 0, piece("soldier", 0, "a")],
+      [0, 1, piece("soldier", 1, "b")],
+      [3, 3, piece("soldier", 1, "c")],
+    ]);
+    expect(act(s, [0, 0], [0, 1], "melee").meta.winner).toBeNull();
+  });
+});

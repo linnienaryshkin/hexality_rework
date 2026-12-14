@@ -48,6 +48,8 @@ Hard split: the engine has zero DOM knowledge, the UI has zero game logic.
 ```
 src/engine/   pure game rules (no DOM, no side effects except Math.random in setup/endTurn)
 src/ai/       greedy.ts - minimax-style AI (easy/medium/hard depth 1/2/3), uses engine API only
+src/eval/     balance gate: hardcoded scenarios (`scenarios.ts`) that two AIs play out (`scenario.ts`);
+              `eval.test.ts` fails if the expected side does not win. May import engine/ and ai/.
 src/web/      DOM/SVG rendering, input, sound (imperative, no framework)
 docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 ```
@@ -176,7 +178,9 @@ Formatting is enforced by Prettier (`.prettierrc.json`) via ESLint; just run `np
 
 ## Testing
 
-- Vitest (`describe`/`it`/`expect` imported from `"vitest"`), tests only in `src/engine/*.test.ts`.
+- Vitest (`describe`/`it`/`expect` imported from `"vitest"`), engine tests in `src/engine/*.test.ts`, balance scenarios in `src/eval/eval.test.ts`.
+  A failing balance scenario means a rule number (cost, range, ...) needs tuning: fix the engine,
+  do not edit the expectation to pass. It runs in `npm test -- --run`, so it is a quality gate.
 - Build scenarios with a local helper that creates an empty board and `pieceSpawn`s pieces through `enqueue`
   (see `stateWith` in `log.test.ts`), so `replay(log)` matches the board. Check that invariant after
   player Actions. Park kings far away so regicide/Crown wins don't interfere.

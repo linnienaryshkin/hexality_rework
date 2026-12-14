@@ -2,7 +2,7 @@
 
 ## Application Architecture
 
-Hard split: `src/engine` is pure game rules with no DOM, `src/web` is rendering and input with no game logic, `src/ai` only uses the engine API.
+Hard split: `src/engine` is pure game rules with no DOM, `src/web` is rendering and input with no game logic, `src/ai` only uses the engine API, `src/eval` plays hardcoded scenarios with the AI as a balance gate (run by Vitest).
 
 Everything is an **Action**: an id plus arguments (`melee`, `shoot`, `walk`, `endTurn`, `manaSpawn`, ...). Each id has one callback in `ACTIONS` (`actions.ts`) that validates, changes the board and/or meta, and returns follow-up Actions.
 

@@ -16,7 +16,7 @@ export interface Board {
   pickup: string | null;
 }
 
-export type WinReason = "crown" | "regicide";
+export type WinReason = "crown" | "regicide" | "annihilation";
 
 /** Everything that is not the board: resources, clocks and the result. Not part of the log. */
 export interface Meta {

@@ -14,6 +14,7 @@ const CROWN_PROXIMITY = 120;
 const REGICIDE_THREAT = 200;
 const PIECE_VALUE = 300;
 const KING_SAFETY = 150;
+const APPROACH = 40;
 
 function findKingHex(state: GameState, owner: PlayerId): Hex | null {
   for (const [k, piece] of state.board.pieces) {
@@ -74,6 +75,21 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
 
   // Material advantage
   score += PIECE_VALUE * (myPieces - enemyPieces);
+
+  // Without kings there is no Crown or regicide to chase (balance scenarios): close in on the enemy.
+  if (!myKingHex && !enemyKingHex) {
+    for (const [k, piece] of state.board.pieces) {
+      if (piece.owner !== aiPlayer) continue;
+      const [q, r] = k.split(",").map(Number);
+      let nearest = Infinity;
+      for (const [ek, other] of state.board.pieces) {
+        if (other.owner === aiPlayer) continue;
+        const [eq, er] = ek.split(",").map(Number);
+        nearest = Math.min(nearest, distance({ q, r }, { q: eq, r: er }));
+      }
+      if (nearest !== Infinity) score -= APPROACH * nearest;
+    }
+  }
 
   return score;
 }

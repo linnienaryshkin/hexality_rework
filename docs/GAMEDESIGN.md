@@ -26,6 +26,8 @@
         - [⚔️ Soldier — army cost 1](#️-soldier--army-cost-1)
         - [🏹 Archer — army cost 2](#-archer--army-cost-2)
     - [Action Log](#action-log)
+      - [Processing loop](#processing-loop)
+      - [Rules](#rules)
   - [Game World, Story, \& Levels](#game-world-story--levels)
     - [Factions](#factions)
     - [Level Progression](#level-progression)
@@ -96,6 +98,7 @@ All actions are hex-targeted.
 
 - **Crown**: get your king onto the Crown hex 👑 (center of the board) — instant win.
 - **Regicide**: kill the enemy king.
+- **Annihilation**: kill the last piece of a side.
 
 Any piece may stand on the Crown hex. Only a king arriving there triggers the Crown victory.
 
@@ -198,27 +201,14 @@ Every Action in the log carries a timestamp: the time at which it was written.
 
 A player's click writes exactly one Action (e.g. `Melee(from, to)`). Its callback pays the cost, changes the board and may write follow-up Actions (trampoline jump, pickup) to the back of the log.
 
-**Actions**
-
-| Action | What it does | Written by |
-| ------ | ------------ | ---------- |
-| Melee / Shoot / Strike / Scare / Rally / Swap / Walk / Fly (from, to) | Pays the cost and does what its name says. | Player / AI |
-| EndTurn(player, spawn?) | The turn passes. `spawn` is the hex for a new ManaPickup, rolled by the caller so replay never rolls dice. | Player / AI |
-| PieceSpawn(piece, hex) | A piece appears on an empty hex. | Army setup |
-| GameStart | The setup is over and play begins. Valid once, and only when both kings are on the board. | Army setup |
-| GameEnd | A king died or reached the Crown: the game is over. The engine writes it right after the winning Action; it is the last entry of the log, and anything still pending after it is skipped. | Win condition |
-| Jump(piece, from, to) | Trampoline: whoever is on the landing hex dies, then the piece lands there. | Arrival on a trampoline |
-| ManaSpawn(hex) | A ManaPickup appears. | EndTurn |
-| ManaCollect(hex, owner) | The ManaPickup is removed and its owner gains +3 mana. | Arrival on the pickup |
-
-**Processing loop**
+#### Processing loop
 
 1. Take the Action at the `processed` offset and run its callback on the current state.
 2. If it is stale or invalid, it is **skipped**: nothing changes, the cursor still advances.
 3. Otherwise apply its board and meta changes (mana, exhaustion, winner) and write its follow-ups to the **back** of the log.
 4. Advance the cursor and repeat until nothing is pending, a winner is set, or 100 Actions were processed.
 
-**Rules**
+#### Rules
 
 - **Triggers**: a piece that arrives on a trampoline writes Jump(piece, trampoline, landing), which kills the landing occupant first. One that arrives on the ManaPickup writes ManaCollect. A king that ends on the Crown wins.
 - **Stale and invalid Actions are skipped**: an Action says exactly which piece is on which hex. If the board has changed since it was queued, or the player had no right to it (wrong owner, no mana, illegal target), it does nothing: no cost, no triggers. Every Action, player input included, is written to the log and then skipped, so replay gives the same result and the UI does not animate it.
@@ -269,7 +259,7 @@ Single fixed map (radius-4 hex board with stones, trampolines, and a ManaPickup 
 - [ ] AI that searches over Actions instead of whole materialized states
 - [ ] Decide whether the chess clock should pause while a chain of Actions is animating
 - [ ] Sound design for new pieces/actions
-- [ ] Balance testing with full army pool
+- [ ] Balance testing with full army pool: `src/eval/` has hardcoded AI-vs-AI cases (muscle, mirror, combos, kings) run by `npm test`. To do: stones/trampoline cases, side-swapped runs, Assassin + Archer vs four Soldiers (see TODO in `cases/combos.ts`)
 - [ ] Exact army budget math (total budget, piece costs)
 - [ ] Reconsider the randomness: random armies and the random ManaPickup spawn versus the "no randomness" pillar (e.g. draft armies, or a fixed spawn schedule)
 - [ ] Ghost balance — cost 3, crush into the enemy king for 2 mana, edge crushes

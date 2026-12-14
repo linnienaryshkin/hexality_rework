@@ -98,6 +98,13 @@ export function describeFrame(frame: Frame): LogLine | null {
 /** The line for the Action after which the game ended: a king was killed, or a king reached the Crown. */
 export function describeWin(winner: PlayerId, reason: WinReason | null): LogLine {
   const crown = reason === "crown";
+  if (reason === "annihilation") {
+    return {
+      html: `${who(winner)} wins — Annihilation! 💀`,
+      compact: "💀 annihilation!",
+      event: true,
+    };
+  }
   return {
     html: crown
       ? `${who(winner)} king reached the center — Crown victory! 👑`
