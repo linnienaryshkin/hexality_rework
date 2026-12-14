@@ -34,8 +34,19 @@ export function stateWith(pieces: Placed[], mana = 6): GameState {
   };
 }
 
-/** One balance case: a name, a hardcoded start state and the side that should win. */
-export type Case = [name: string, state: GameState, expected: PlayerId];
+/**
+ * One balance case: a name, a hardcoded start state and the side that should win.
+ * `levels` are the AI difficulties it must hold at (default: easy and medium). Narrow it only for
+ * a case the AI plays badly at a deeper level, and say why next to the case.
+ */
+export type Case = [
+  name: string,
+  state: GameState,
+  expected: PlayerId,
+  levels?: readonly Difficulty[],
+];
+
+export const DEFAULT_LEVELS: readonly Difficulty[] = ["easy", "medium"];
 
 export interface GameResult {
   winner: PlayerId | null;

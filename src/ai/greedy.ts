@@ -7,7 +7,12 @@ import type { LegalAction, PlayerAction } from "../engine/game";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
-const DEPTH: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 3 };
+/** Search depth in actions (plies) */
+const DEPTH: Record<Difficulty, number> = { easy: 2, medium: 3, hard: 5 };
+
+/** Node budget per pickAction: past it, branches are scored statically so a move never stalls. */
+const NODE_BUDGET = 200_000;
+let nodesLeft = NODE_BUDGET;
 
 const WIN_SCORE = 100_000;
 const CROWN_PROXIMITY = 120;
@@ -15,6 +20,17 @@ const REGICIDE_THREAT = 200;
 const PIECE_VALUE = 300;
 const KING_SAFETY = 150;
 const APPROACH = 40;
+const EXPOSURE = 120;
+
+/** Hexes a piece can hit next turn: its walk plus its attack range (rough). */
+const THREAT_REACH: Record<string, number> = {
+  king: 2,
+  soldier: 2,
+  witch: 2,
+  archer: 3,
+  assassin: 3,
+  ghost: 3,
+};
 
 function findKingHex(state: GameState, owner: PlayerId): Hex | null {
   for (const [k, piece] of state.board.pieces) {
@@ -91,6 +107,17 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
     }
   }
 
+  // Exposure: pieces within an enemy's reach are in danger, those within ours are targets.
+  for (const [k, piece] of state.board.pieces) {
+    const [q, r] = k.split(",").map(Number);
+    for (const [ek, other] of state.board.pieces) {
+      if (other.owner === piece.owner) continue;
+      const [eq, er] = ek.split(",").map(Number);
+      if (distance({ q, r }, { q: eq, r: er }) > (THREAT_REACH[other.type] ?? 2)) continue;
+      score += piece.owner === aiPlayer ? -EXPOSURE : EXPOSURE;
+    }
+  }
+
   return score;
 }
 
@@ -119,37 +146,30 @@ function minimax(
   beta: number,
   maximizing: boolean
 ): number {
-  if (state.meta.winner !== null || depth === 0) return evaluate(state, aiPlayer);
+  if (state.meta.winner !== null || depth === 0 || --nodesLeft < 0) {
+    return evaluate(state, aiPlayer);
+  }
 
   const actions = orderedActions(state);
+  const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
+  // applyAction runs the real engine, so follow-up Actions (jumps, crushes, pickups) are included.
+  let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, !maximizing);
+  if (maximizing) alpha = Math.max(alpha, best);
+  else beta = Math.min(beta, best);
 
-  if (maximizing) {
-    const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
-    let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, false);
-    alpha = Math.max(alpha, best);
-
-    for (const action of actions) {
-      if (alpha >= beta) break;
-      const next = applyAction(state, act(action.actionId, action.from, action.to));
-      const score = minimax(next, aiPlayer, depth - 1, alpha, beta, true);
+  for (const action of actions) {
+    if (alpha >= beta) break;
+    const next = applyAction(state, act(action.actionId, action.from, action.to));
+    const score = minimax(next, aiPlayer, depth - 1, alpha, beta, maximizing);
+    if (maximizing) {
       best = Math.max(best, score);
       alpha = Math.max(alpha, best);
-    }
-    return best;
-  } else {
-    const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
-    let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, true);
-    beta = Math.min(beta, best);
-
-    for (const action of actions) {
-      if (alpha >= beta) break;
-      const next = applyAction(state, act(action.actionId, action.from, action.to));
-      const score = minimax(next, aiPlayer, depth - 1, alpha, beta, false);
+    } else {
       best = Math.min(best, score);
       beta = Math.min(beta, best);
     }
-    return best;
   }
+  return best;
 }
 
 export function pickAction(
@@ -158,9 +178,10 @@ export function pickAction(
   difficulty: Difficulty
 ): PlayerAction {
   const depth = DEPTH[difficulty];
+  nodesLeft = NODE_BUDGET;
   const actions = orderedActions(state);
 
-  const endTurnScore = minimax(
+  let bestScore = minimax(
     applyAction(state, endTurn(state.meta.currentPlayer)),
     aiPlayer,
     depth - 1,
@@ -168,7 +189,6 @@ export function pickAction(
     Infinity,
     false
   );
-  let bestScore = endTurnScore;
   let bestAction: LegalAction | null = null;
 
   for (const action of actions) {

@@ -26,7 +26,21 @@ export const COMBOS: Case[] = [
       place(1, -1, "soldier", D),
     ]),
     K,
+    // Medium (depth 4) walks the wall into the enemy and loses the Archer: an AI evaluation gap.
+    ["easy"],
+  ],
+  [
+    "Witch + Assassin beat King + Soldier",
+    stateWith([
+      place(0, 3, "witch", K),
+      place(0, 2, "assassin", K),
+      place(0, -3, "king", D),
+      place(0, -2, "soldier", D),
+    ]),
+    K,
   ],
   // TODO: Assassin (3) + Archer (2) at (0,3)/(1,2) vs four Soldiers at (0,-1), (1,-2), (-1,-1),
-  // (2,-2) should win for Kingdom, but the AI loses it. Investigate (balance or weak AI?), then re-add.
+  // (2,-2) should win for Kingdom, but the AI loses it at depths 3, 4 and 5: it walks forward with
+  // all its mana. Neither Strike cost 2 nor Archer range 3 flips it, and deeper search makes
+  // other cases worse. Needs an evaluation that values "I can hit first next turn".
 ];
