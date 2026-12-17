@@ -240,14 +240,14 @@ export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
     target: "enemy-piece",
     run: kill,
   },
-  /** Pull an ally one hex toward the caster. */
-  rally: {
-    label: "Rally",
+  /** Pull another piece one hex toward the caster. */
+  pull: {
+    label: "Pull",
     cost: 2,
     range: 3,
     requiresLos: true,
     overlay: "support",
-    target: "ally-piece",
+    target: "any-piece",
     accepts: (s, from, to) => pullHex(s, from, to) !== null,
     run: paid((s, a) => {
       const pull = pieceAt(s.board, a.to) ? pullHex(s, a.from, a.to) : null;

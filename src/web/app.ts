@@ -228,7 +228,7 @@ function onFramePlayed(frame: Frame) {
       playAttack();
       break;
     case "swap":
-    case "rally":
+    case "pull":
       playSupport();
       break;
     case "pieceSpawn":

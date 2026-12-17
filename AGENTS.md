@@ -71,7 +71,7 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 - `rules.ts` - numbers of the rules in one place (max mana, pickup, army budget, turn clock, queue cap).
 - `army.ts` - army assembly: `randomArmy`, `makePiece`, `START_HEXES`.
 - `board.ts` - static layout: `CROWN`, stones, trampoline pairs, board bounds, special hexes.
-- `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `rally`,
+- `log.ts` - the `Action` union: every Action is `{ id, ...args }` (`melee`, `shoot`, `walk`, `pull`,
   `scare`, `strike`, `swap`, `endTurn`, `pieceSpawn`, `gameStart`, `gameEnd`, `jump`, `manaSpawn`, `manaCollect`). The log is a plain
   list with two operations, `write` (append) and `read(offset)`. `PlayerAction` = what a click writes.
 - `engine.ts` - processing: `step` runs the `ACTIONS[id].run` callback of the entry at `state.processed`
@@ -111,7 +111,7 @@ docs/         GAMEDESIGN.md (rules), SAD.md (architecture), ART.md
 - A mana pickup spawns randomly on non-special empty hexes; the hex is chosen when ending the turn (`applyAction`) and
   logged as `manaSpawn`. Collecting is the `manaCollect` Action.
 - A winner (and `meta.winReason`) is set by `killAt` / `crownWin` in `actions.ts`: a king is killed (regicide), or a king arrives on the Crown hex
-  by any means (walk, rally, scare, swap, trampoline). Any piece may stand on the Crown; only a king
+  by any means (walk, pull, scare, swap, trampoline). Any piece may stand on the Crown; only a king
   arriving there wins. Kings are otherwise ordinary targets.
 - Stones (`GameState.stones`) block BFS pathfinding entirely and are symmetric across the board.
 - Invalid player Actions return the state unchanged and spend nothing.

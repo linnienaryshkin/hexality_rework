@@ -145,7 +145,7 @@ Losing your king = losing the game.
 | Action | Range | Cost | Description |
 | ------- | ----- | ---- | ----------- |
 | Melee | 1 | 1 | Kill an adjacent enemy. |
-| Rally | 3 | 2 | Pull target ally 1 hex toward king. Requires line of sight. The pull moves the ally, and hex effects apply, see the [Action Log](#action-log). |
+| Pull | 3 | 2 | Pull any other piece 1 hex toward the king. Requires line of sight. |
 | Walk | 1 | 1 | Relocate to any adjacent empty hex. Reaching the Crown hex 👑 wins the game. |
 
 ### Piece Pool

@@ -243,15 +243,29 @@ describe("crown", () => {
     expect(act(s, [0, 1], [0, 0], "walk").meta.winner).toBe(0);
   });
 
-  it("a non-king rallied onto the Crown does not win", () => {
+  it("a non-king pulled onto the Crown does not win", () => {
     const s = stateWith([
       [0, 1, piece("king", 0, "0-king-0")],
       K1,
       [0, -1, piece("soldier", 0, "s")],
     ]);
-    const next = act(s, [0, 1], [0, -1], "rally");
+    const next = act(s, [0, 1], [0, -1], "pull");
     expect(at(next, 0, 0)?.id).toBe("s");
     expect(next.meta.winner).toBeNull();
+  });
+
+  it("a king can pull an enemy piece", () => {
+    const s = stateWith([
+      [0, 1, piece("king", 0, "0-king-0")],
+      K1,
+      [0, -1, piece("soldier", 1, "e")],
+    ]);
+    expect(getLegalActions(s, hex(0, 1))).toContainEqual(
+      expect.objectContaining({ actionId: "pull", to: hex(0, -1) })
+    );
+    const next = act(s, [0, 1], [0, -1], "pull");
+    expect(at(next, 0, 0)?.id).toBe("e");
+    expect(at(next, 0, -1)).toBeUndefined();
   });
 });
 
@@ -277,14 +291,14 @@ describe("trampolines", () => {
     expect(types(added)).toEqual(["walk", "jump"]);
   });
 
-  it("rally onto a trampoline triggers the jump", () => {
+  it("pulling onto a trampoline triggers the jump", () => {
     // king (-2,1) pulls soldier (-4,1) one hex toward itself: onto the trampoline at (-3,1)
     const s = stateWith([
       [-2, 1, piece("king", 0, "0-king-0")],
       K1,
       [-4, 1, piece("soldier", 0, "s")],
     ]);
-    const next = act(s, [-2, 1], [-4, 1], "rally");
+    const next = act(s, [-2, 1], [-4, 1], "pull");
     expect(at(next, 0, 1)?.id).toBe("s");
     expect(at(next, -3, 1)).toBeUndefined();
   });

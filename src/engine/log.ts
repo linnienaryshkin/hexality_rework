@@ -10,7 +10,7 @@ import type { WinReason } from "./state";
  * See docs/GAMEDESIGN.md#action-log.
  */
 /** Ids of the actions a player aims at a hex with a piece. */
-type AimedId = "rally" | "melee" | "swap" | "scare" | "strike" | "shoot" | "walk" | "fly";
+type AimedId = "pull" | "melee" | "swap" | "scare" | "strike" | "shoot" | "walk" | "fly";
 
 type Targeted = AimedId extends infer K
   ? K extends AimedId

@@ -43,7 +43,7 @@ export const PIECE_DEFS: Record<PieceType, PieceDef> = {
   king: {
     type: "king",
     role: "king",
-    actions: ["melee", "rally", "walk"],
+    actions: ["melee", "pull", "walk"],
     armyCost: 0,
     icon: "🤴🏻",
     name: "King",

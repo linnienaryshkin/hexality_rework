@@ -357,7 +357,7 @@ export function renderBoard(
   }
 
   // Forced-move outcome (where the target will flee / be pulled, and who dies)
-  if (preview && (preview.actionId === "scare" || preview.actionId === "rally")) {
+  if (preview && (preview.actionId === "scare" || preview.actionId === "pull")) {
     drawForcedMovePreview(state, preview, ox, oy);
   }
 
