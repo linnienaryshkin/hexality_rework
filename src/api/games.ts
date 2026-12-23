@@ -1,0 +1,64 @@
+/**
+ * GAME: created by a USER; contains its LOG and the latest BOARD. It maps each player actor
+ * of the BOARD to a USER (`actors`), which may change mid-game. Who sits where is decided by
+ * the server (random), not chosen by the creator.
+ */
+import { z } from "zod";
+import { ActorId, Board, GameConfig, LogEntry, Timestamp } from "./engine";
+import { PublicUser } from "./users";
+
+export const GameId = z.string().min(1).brand<"GameId">();
+export type GameId = z.infer<typeof GameId>;
+
+/** Player actor -> the USER controlling it; null while not taken (invite pending). */
+export const ActorUsers = z.record(ActorId, PublicUser.nullable());
+export type ActorUsers = z.infer<typeof ActorUsers>;
+
+/** A GAME without its LOG: lists, and the `game` SSE event. */
+export const GameSummary = z.object({
+  id: GameId,
+  createdBy: PublicUser,
+  createdAt: Timestamp,
+  config: GameConfig,
+  actors: ActorUsers,
+  /** Present for the creator until every actor is taken. */
+  inviteCode: z.string().nullable(),
+  /** The BOARD at the end of the LOG (`board.offset === log.length`): query it directly. */
+  board: Board,
+});
+export type GameSummary = z.infer<typeof GameSummary>;
+
+export const Game = GameSummary.extend({
+  log: z.array(LogEntry),
+});
+export type Game = z.infer<typeof Game>;
+
+// --- Requests ---
+
+export const CreateGame = z.strictObject({
+  config: GameConfig.partial().default({}),
+});
+export type CreateGame = z.input<typeof CreateGame>;
+
+export const ListGamesQuery = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type ListGamesQuery = z.input<typeof ListGamesQuery>;
+
+export const GamePage = z.object({
+  items: z.array(GameSummary),
+  nextCursor: z.string().nullable(),
+});
+export type GamePage = z.infer<typeof GamePage>;
+
+export const InviteCode = z.string().regex(/^[A-Z0-9]{6}$/);
+
+/** What an invite link shows before accepting it. */
+export const InvitePreview = z.object({
+  gameId: GameId,
+  host: PublicUser,
+  config: GameConfig,
+  createdAt: Timestamp,
+});
+export type InvitePreview = z.infer<typeof InvitePreview>;
