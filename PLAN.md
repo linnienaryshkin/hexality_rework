@@ -2,16 +2,17 @@
 
 Read first: `AGENTS.md`, `docs/SAD.md`, `docs/GAMEDESIGN.md`, `src/engine/model.ts`, `src/api/*.ts`.
 
-## Current state (staged in git)
+## Current state
 
 | Group | Files | Status |
 | ----- | ----- | ------ |
-| Docs & deps | `docs/SAD.md`, `package.json` (`zod ^4.6.7`), `package-lock.json`, `.claude/settings.json` | Ready |
+| Docs & deps | `docs/SAD.md`, `package.json` (`zod ^4.6.7`, NestJS `^12.7.6`), `package-lock.json`, `.claude/settings.json` | Ready |
 | Shared contracts | `src/api/{engine,users,games,log,errors,routes,index}.ts` | Clean; `_EngineSchemaChecks` passes |
 | Engine model | `src/engine/model.ts` | Clean; defines `Board`, `BoardOp`, `Cell`, `BoardPiece`, `Actor`, `GameConfig`, `LogAction`, `LogEntry`, `Write`, `AimedId` |
-| Empty dirs | `src/server/`, `src/server/common/`, `src/storage/` | Placeholders only |
+| Server scaffold | `tsconfig.server.json`, `src/server/{main,app.setup,app.module,health.controller,health.test}.ts`, `src/server/common/*`, `src/server/auth/*` | Step 1 done; `server:build` and 5 smoke tests pass |
+| Empty dirs | `src/storage/` | Placeholder only |
 
-All quality gates pass on the current tree (`hex.test.ts`, `log.test.ts`, `eval.test.ts` — 84 tests). The existing engine is still on the old `GameState`/`meta` model.
+All quality gates pass on the current tree (`hex.test.ts`, `log.test.ts`, `eval.test.ts`, `health.test.ts` — 89 tests). The existing engine is still on the old `GameState`/`meta` model.
 
 ## Ground rules
 
@@ -24,26 +25,24 @@ All quality gates pass on the current tree (`hex.test.ts`, `log.test.ts`, `eval.
 
 ---
 
-## 1. NestJS scaffold server
+## 1. NestJS scaffold server (Done)
 
 Goal: a minimal, runnable NestJS HTTP server under `src/server/` wired to `src/api/` contracts, with zero game logic yet.
 
-- Install NestJS runtime/tooling dependencies:
-  - `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `reflect-metadata`, `rxjs`
-  - Dev: `@nestjs/testing`, `supertest`, `@types/supertest`, `@types/express`, `@types/node`, `tsx` (or `ts-node`)
-- Add `tsconfig.server.json` (extends base config; `module`/`moduleResolution` for Node, `experimentalDecorators`, `emitDecoratorMetadata`, `lib: ["ES2022"]`, excludes `src/web/**`). Update `tsconfig.json` if needed so `npx tsc --noEmit` does not fail on server decorators.
-- Add `package.json` scripts: `server:dev`, `server:build`, `server:start`.
-- Create minimal server skeleton:
-  - `src/server/main.ts` — bootstrap Express adapter, global prefix `API_PREFIX` (`/api/v1`), cookie parsing, CORS config, graceful shutdown.
-  - `src/server/app.module.ts` — root module.
+- Installed NestJS runtime/tooling dependencies (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` `^12.7.6`, `reflect-metadata`, `rxjs`; dev: `@nestjs/testing`, `supertest`, `@types/supertest`, `@types/express`, `@types/node`, `tsx`).
+- Added `tsconfig.server.json` (extends base config; `ES2022`, `CommonJS`/`node`, `experimentalDecorators`, `emitDecoratorMetadata`, `esModuleInterop`, `outDir: "dist-server"`, excludes `src/web/**` and `src/**/*.test.ts`). Enabled `experimentalDecorators: true` in `tsconfig.json` so `npx tsc --noEmit` also checks server code and tests. Added `dist-server` to `.gitignore`.
+- Added `package.json` scripts: `server:dev`, `server:build`, `server:start`.
+- Created server skeleton:
+  - `src/server/main.ts` — bootstraps Express app with `PORT` and `CORS_ORIGIN`.
+  - `src/server/app.setup.ts` — shared setup (`API_PREFIX` `/api/v1`, zero-dep cookie parser, CORS, global exception filter, shutdown hooks).
+  - `src/server/app.module.ts` — root module registering `SessionGuard` globally via `APP_GUARD`.
   - `src/server/common/zod.pipe.ts` — `ZodValidationPipe` returning `400 invalid_request` with `issues`.
-  - `src/server/common/api-error.ts` — `ApiException` + global exception filter mapping errors to `ApiError` / `ERROR_STATUS`.
-  - `src/server/health.controller.ts` — `GET /api/v1/health` smoke endpoint.
-- Auth stub for dev/tests (real Google/GitHub OAuth can plug into the same guard):
-  - `src/server/auth/` — session cookie guard resolving `UserId` (`PublicUser`), plus a dev/test login or injectable auth provider behind a token so e2e tests don't hit external OAuth.
-- Keep `src/api/` and `src/engine/` free of NestJS imports.
-
-Done when: `npm run server:build` succeeds and a smoke test gets `200` from `/api/v1/health`.
+  - `src/server/common/api-error.ts` — `ApiException` + global `ApiExceptionFilter` mapping errors to `ApiError` / `ERROR_STATUS`.
+  - `src/server/common/cookies.ts` — cookie parser middleware + `SESSION_COOKIE`.
+  - `src/server/health.controller.ts` — public `GET /api/v1/health` smoke endpoint.
+- Auth stub (`src/server/auth/`): `AUTH_PROVIDER` token + `AuthProvider` interface + in-memory `DevAuthProvider`, fail-closed `SessionGuard`, `@Public()`, `@CurrentUser()`. Note: use explicit `@Inject(...)` so DI works under Vitest/esbuild as well as `tsc`.
+- Smoke tests in `src/server/health.test.ts` (5/5 passing; binds loopback via supertest).
+- `src/api/` and `src/engine/` remain free of NestJS imports.
 
 ---
 
