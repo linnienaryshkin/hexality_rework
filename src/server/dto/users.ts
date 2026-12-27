@@ -1,7 +1,7 @@
 /** USERs: accounts. Sign-in is OAuth only (Google, GitHub); the session is a cookie. */
 import { z } from "zod";
 
-export const UserId = z.string().min(1).brand<"UserId">();
+export const UserId = z.string().min(1);
 export type UserId = z.infer<typeof UserId>;
 
 export const AuthProvider = z.enum(["google", "github"]);

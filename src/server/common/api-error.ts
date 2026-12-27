@@ -7,7 +7,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import type { Response } from "express";
-import { ERROR_STATUS, type ApiError, type ErrorCode } from "../../api/errors";
+import { ERROR_STATUS, type ApiError, type ErrorCode } from "@server";
 
 export class ApiException extends HttpException {
   constructor(

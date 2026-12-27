@@ -4,7 +4,7 @@
  * the same schemas (a `ZodValidationPipe` per route). Paths are relative to `/api/v1`.
  */
 import { z } from "zod";
-import { ClientAction } from "./engine";
+import { ClientActionZod } from "@engine";
 import { CreateGame, Game, GameId, GamePage, GameSummary, InviteCode } from "./games";
 import { InvitePreview, ListGamesQuery } from "./games";
 import { LOG_EVENTS, LogQuery } from "./log";
@@ -110,7 +110,7 @@ export const ROUTES = {
     path: "/games/:gameId/log/action",
     params: GameParams,
     headers: z.object({ "if-match": z.coerce.number().int().nonnegative() }),
-    body: ClientAction,
+    body: ClientActionZod,
     response: null,
     auth: true,
   }),

@@ -12,10 +12,15 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { ClientAction } from "../../api/engine";
-import { GameId } from "../../api/games";
-import { LOG_OFFSET_HEADER, LogQuery, SSE_HEARTBEAT_MS, type LogEvent } from "../../api/log";
-import type { PublicUser } from "../../api/users";
+import {
+  GameId,
+  LOG_OFFSET_HEADER,
+  LogQuery,
+  SSE_HEARTBEAT_MS,
+  type LogEvent,
+  type PublicUser,
+} from "@server";
+import { ClientActionZod } from "@engine";
 import { CurrentUser } from "../auth/session.guard";
 import { ZodValidationPipe } from "../common/zod.pipe";
 import { EventsService } from "./events.service";
@@ -126,7 +131,7 @@ export class LogController {
     @CurrentUser() user: PublicUser,
     @Param(new ZodValidationPipe(GameParams)) params: z.output<typeof GameParams>,
     @Headers() headers: Record<string, string | string[] | undefined>,
-    @Body(new ZodValidationPipe(ClientAction)) body: z.output<typeof ClientAction>,
+    @Body(new ZodValidationPipe(ClientActionZod)) body: z.output<typeof ClientActionZod>,
     @Res() res: Response
   ): Promise<void> {
     const { "if-match": ifMatch } = new ZodValidationPipe(IfMatchHeaders).transform(headers);

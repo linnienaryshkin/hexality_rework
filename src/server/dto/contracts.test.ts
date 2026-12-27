@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Board, ClientAction, LogEntry } from "./engine";
+import { BoardZod, ClientActionZod, LogEntryZod } from "@engine";
 import { Game, GameId, GameStatus, InvitePreview } from "./games";
 import { UserId } from "./users";
 import {
@@ -13,7 +13,7 @@ import {
   resign,
   write,
   act,
-} from "../engine/game";
+} from "@engine";
 
 describe("API contracts", () => {
   it("round-trips real engine Board and LogEntry[] through JSON and Zod schemas", () => {
@@ -57,11 +57,11 @@ describe("API contracts", () => {
     log.push(...resigned.entries);
 
     const rawBoard = JSON.parse(JSON.stringify(board));
-    const parsedBoard = Board.parse(rawBoard);
+    const parsedBoard = BoardZod.parse(rawBoard);
     expect(parsedBoard).toEqual(board);
 
     const rawLog = JSON.parse(JSON.stringify(log));
-    const parsedLog = rawLog.map((e: unknown) => LogEntry.parse(e));
+    const parsedLog = rawLog.map((e: unknown) => LogEntryZod.parse(e));
     expect(parsedLog).toEqual(log);
     expect(fold(EMPTY_BOARD, parsedLog)).toEqual(parsedBoard);
 
@@ -92,20 +92,20 @@ describe("API contracts", () => {
 
   it("validates ClientAction strictly", () => {
     expect(
-      ClientAction.safeParse({ id: "walk", from: { q: 0, r: 3 }, to: { q: 0, r: 2 } }).success
+      ClientActionZod.safeParse({ id: "walk", from: { q: 0, r: 3 }, to: { q: 0, r: 2 } }).success
     ).toBe(true);
-    expect(ClientAction.safeParse({ id: "endTurn" }).success).toBe(true);
-    expect(ClientAction.safeParse({ id: "resign" }).success).toBe(true);
+    expect(ClientActionZod.safeParse({ id: "endTurn" }).success).toBe(true);
+    expect(ClientActionZod.safeParse({ id: "resign" }).success).toBe(true);
 
     // Extra keys rejected
-    expect(ClientAction.safeParse({ id: "endTurn", extra: true }).success).toBe(false);
+    expect(ClientActionZod.safeParse({ id: "endTurn", extra: true }).success).toBe(false);
     expect(
-      ClientAction.safeParse({ id: "walk", from: { q: 0, r: 3 }, to: { q: 0, r: 2 }, extra: 1 })
+      ClientActionZod.safeParse({ id: "walk", from: { q: 0, r: 3 }, to: { q: 0, r: 2 }, extra: 1 })
         .success
     ).toBe(false);
 
     // System actions rejected from clients
-    expect(ClientAction.safeParse({ id: "gameStart" }).success).toBe(false);
-    expect(ClientAction.safeParse({ id: "timeout", actor: "1" }).success).toBe(false);
+    expect(ClientActionZod.safeParse({ id: "gameStart" }).success).toBe(false);
+    expect(ClientActionZod.safeParse({ id: "timeout", actor: "1" }).success).toBe(false);
   });
 });

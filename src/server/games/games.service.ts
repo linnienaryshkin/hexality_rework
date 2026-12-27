@@ -1,6 +1,5 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
-import type { ClientAction } from "../../api/engine";
 import {
   GameId,
   type CreateGame,
@@ -9,18 +8,21 @@ import {
   type GameStatus,
   type GameSummary,
   type InvitePreview,
-} from "../../api/games";
-import type { PublicUser, UserId } from "../../api/users";
+  type PublicUser,
+  type UserId,
+} from "@server";
 import {
   DEFAULT_CONFIG,
   EMPTY_BOARD,
   GAME_ACTOR,
   PLAYER_ACTORS,
   setup,
-  write as engineWrite,
+  write,
   writeAll,
-} from "../../engine/game";
-import type { ActorId, Board } from "../../engine/model";
+  type ActorId,
+  type Board,
+  type ClientAction,
+} from "@engine";
 import { GAME_STORE, type GameStore, type StoredGame } from "../../storage/game.store";
 import { ApiException } from "../common/api-error";
 import { ClockService } from "./clock.service";
@@ -334,7 +336,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
           : ownedActors[0];
 
       const ctx = { config: game.config, now: Date.now(), rng: Math.random };
-      const result = engineWrite(game.board, { by: actorId, action }, ctx);
+      const result = write(game.board, { by: actorId, action }, ctx);
       if (!result) {
         throw new ApiException("illegal_action", "Action is not legal");
       }
@@ -358,7 +360,7 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       }
 
       const ctx = { config: game.config, now: Date.now(), rng: Math.random };
-      const result = engineWrite(
+      const result = write(
         game.board,
         { by: GAME_ACTOR, action: { id: "timeout", actor: game.board.actorTurn } },
         ctx

@@ -1,7 +1,6 @@
 import { Controller, Get, Inject, Param, Post } from "@nestjs/common";
 import { z } from "zod";
-import { InviteCode, type GameSummary, type InvitePreview } from "../../api/games";
-import type { PublicUser } from "../../api/users";
+import { InviteCode, type GameSummary, type InvitePreview, type PublicUser } from "@server";
 import { CurrentUser, Public } from "../auth/session.guard";
 import { ZodValidationPipe } from "../common/zod.pipe";
 import { GamesService } from "./games.service";

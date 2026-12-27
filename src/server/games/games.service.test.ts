@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { UserId, type PublicUser } from "../../api/users";
-import { PLAYER_ACTORS } from "../../engine/game";
+import { UserId, type PublicUser } from "@server";
+import { PLAYER_ACTORS } from "@engine";
 import { InMemoryGameStore } from "../../storage/memory.game.store";
 import { ClockService } from "./clock.service";
 import { EventsService, type InviteAcceptedEvent } from "./events.service";

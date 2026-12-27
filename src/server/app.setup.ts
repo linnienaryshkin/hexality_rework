@@ -1,5 +1,5 @@
 import type { INestApplication } from "@nestjs/common";
-import { API_PREFIX } from "../api/routes";
+import { API_PREFIX } from "@server";
 import { ApiExceptionFilter } from "./common/api-error";
 import { cookieParserMiddleware } from "./common/cookies";
 

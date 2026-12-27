@@ -11,7 +11,12 @@
     "experimentalDecorators": true,
     "skipLibCheck": true,
     "outDir": "dist",
-    "rootDir": "src"
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "@engine": ["src/engine/index"],
+      "@server": ["src/server/index"]
+    }
   },
   "include": ["src"]
 }

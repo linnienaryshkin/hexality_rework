@@ -4,14 +4,14 @@
  * the server (random), not chosen by the creator.
  */
 import { z } from "zod";
-import { ActorId, Board, GameConfig, LogEntry, Timestamp } from "./engine";
+import { ActorIdZod, BoardZod, GameConfigZod, LogEntryZod, TimestampZod } from "@engine";
 import { PublicUser } from "./users";
 
-export const GameId = z.string().min(1).brand<"GameId">();
+export const GameId = z.string().min(1);
 export type GameId = z.infer<typeof GameId>;
 
 /** Player actor -> the USER controlling it; null while not taken (invite pending). */
-export const ActorUsers = z.record(ActorId, PublicUser.nullable());
+export const ActorUsers = z.record(ActorIdZod, PublicUser.nullable());
 export type ActorUsers = z.infer<typeof ActorUsers>;
 
 /** High-level lifecycle of the GAME, independent of the engine's `Board.phase`. */
@@ -23,25 +23,25 @@ export const GameSummary = z.object({
   id: GameId,
   status: GameStatus,
   createdBy: PublicUser,
-  createdAt: Timestamp,
-  config: GameConfig,
+  createdAt: TimestampZod,
+  config: GameConfigZod,
   actors: ActorUsers,
   /** Present for the creator until every actor is taken. */
   inviteCode: z.string().nullable(),
   /** The BOARD at the end of the LOG (`board.offset === log.length`): query it directly. */
-  board: Board,
+  board: BoardZod,
 });
 export type GameSummary = z.infer<typeof GameSummary>;
 
 export const Game = GameSummary.extend({
-  log: z.array(LogEntry),
+  log: z.array(LogEntryZod),
 });
 export type Game = z.infer<typeof Game>;
 
 // --- Requests ---
 
 export const CreateGame = z.strictObject({
-  config: GameConfig.partial().default({}),
+  config: GameConfigZod.partial().default({}),
 });
 export type CreateGame = z.input<typeof CreateGame>;
 
@@ -64,8 +64,8 @@ export const InvitePreview = z.object({
   gameId: GameId,
   host: PublicUser,
   /** The specific actor seat the accepting user will join as. */
-  actor: ActorId,
-  config: GameConfig,
-  createdAt: Timestamp,
+  actor: ActorIdZod,
+  config: GameConfigZod,
+  createdAt: TimestampZod,
 });
 export type InvitePreview = z.infer<typeof InvitePreview>;

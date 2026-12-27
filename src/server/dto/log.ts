@@ -15,7 +15,7 @@
  *   The entries themselves arrive on the stream, like everyone else's.
  */
 import { z } from "zod";
-import { LogEntry } from "./engine";
+import { LogEntryZod } from "@engine";
 import { GameSummary } from "./games";
 
 export const LogQuery = z.object({
@@ -25,7 +25,7 @@ export type LogQuery = z.input<typeof LogQuery>;
 
 /** SSE event name -> data schema. */
 export const LOG_EVENTS = {
-  entry: LogEntry,
+  entry: LogEntryZod,
   game: GameSummary,
 } as const;
 export type LogEvent = {

@@ -1,4 +1,4 @@
-import type { PublicUser, UserId } from "../api/users";
+import type { PublicUser, UserId } from "@server";
 import type { StoredUser, UserStore } from "./user.store";
 
 export class InMemoryUserStore implements UserStore {

@@ -16,8 +16,8 @@ import {
   ListGamesQuery,
   type GamePage,
   type GameSummary,
-} from "../../api/games";
-import type { PublicUser } from "../../api/users";
+  type PublicUser,
+} from "@server";
 import { CurrentUser } from "../auth/session.guard";
 import { ZodValidationPipe } from "../common/zod.pipe";
 import { GamesService } from "./games.service";

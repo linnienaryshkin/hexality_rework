@@ -1,8 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import type { GameId } from "../../api/games";
-import type { LogEvent } from "../../api/log";
-import type { PublicUser } from "../../api/users";
-import type { ActorId } from "../../engine/model";
+import type { GameId, LogEvent, PublicUser } from "@server";
+import type { ActorId } from "@engine";
 
 export type LogEventListener = (event: LogEvent) => void;
 

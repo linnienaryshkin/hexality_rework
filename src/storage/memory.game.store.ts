@@ -1,6 +1,5 @@
-import type { GameId, GamePage, GameStatus, GameSummary } from "../api/games";
-import type { UserId } from "../api/users";
-import type { Board, LogEntry } from "../engine/model";
+import type { GameId, GamePage, GameStatus, GameSummary, UserId } from "@server";
+import type { Board, LogEntry } from "@engine";
 import type {
   GameStore,
   InviteRecord,

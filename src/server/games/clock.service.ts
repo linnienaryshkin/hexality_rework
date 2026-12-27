@@ -1,5 +1,5 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
-import type { GameId } from "../../api/games";
+import type { GameId } from "@server";
 
 export type TimeoutHandler = (gameId: GameId, expectedDeadline: number) => Promise<void> | void;
 
