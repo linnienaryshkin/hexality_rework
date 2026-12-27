@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Inject, Patch } from "@nestjs/common";
 import { z } from "zod";
 import { UpdateMe, type Me, type PublicUser } from "@api";
-import { USER_STORE, type UserStore } from "../../storage/user.store";
+import { USER_STORE, type UserStore } from "../storage/user.store";
 import { CurrentUser } from "../auth/session.guard";
 import { ZodValidationPipe } from "../common/zod.pipe";
 

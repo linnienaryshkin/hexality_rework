@@ -1,8 +1,8 @@
 import { Module } from "@nestjs/common";
-import { GAME_STORE } from "../../storage/game.store";
-import { InMemoryGameStore } from "../../storage/memory.game.store";
-import { InMemoryUserStore } from "../../storage/memory.user.store";
-import { USER_STORE } from "../../storage/user.store";
+import { GAME_STORE } from "../storage/game.store";
+import { InMemoryGameStore } from "../storage/memory.game.store";
+import { InMemoryUserStore } from "../storage/memory.user.store";
+import { USER_STORE } from "../storage/user.store";
 import { ClockService } from "./clock.service";
 import { EventsService } from "./events.service";
 import { GamesController } from "./games.controller";

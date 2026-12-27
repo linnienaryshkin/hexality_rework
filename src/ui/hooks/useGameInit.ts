@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAPIStore } from "../stores/apiStore";
+import { useGameFlowStore } from "../stores/gameFlowStore";
 
 export interface GameInitState {
   gameId: string | null;
@@ -12,6 +13,7 @@ export function useGameInit(): GameInitState {
   const [error, setError] = useState<Error | null>(null);
   const [gameId, setGameId] = useState<string | null>(null);
   const connect = useAPIStore((state) => state.connect);
+  const { startLoading, setError: setFlowError } = useGameFlowStore();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -26,6 +28,7 @@ export function useGameInit(): GameInitState {
     setGameId(id);
     setLoading(true);
     setError(null);
+    startLoading(id);
 
     // Connect to the game
     connect(id)
@@ -33,10 +36,12 @@ export function useGameInit(): GameInitState {
         setLoading(false);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err : new Error(String(err)));
+        const error = err instanceof Error ? err : new Error(String(err));
+        setError(error);
+        setFlowError(error.message);
         setLoading(false);
       });
-  }, [connect]);
+  }, [connect, startLoading, setFlowError]);
 
   return {
     gameId,

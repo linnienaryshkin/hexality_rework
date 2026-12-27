@@ -1,6 +1,6 @@
-import type { GameSummary, ClientAction } from "@api";
+import type { GameSummary, ClientAction, CreateGame, InvitePreview } from "@api";
 
-const API_BASE = "http://localhost:3000";
+const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:3000";
 
 export class APIError extends Error {
   code: string;
@@ -70,6 +70,69 @@ export class APIClient {
     }
 
     return { offset: parseInt(res.headers.get("Log-Offset") || "0") };
+  }
+
+  async createGame(config?: CreateGame): Promise<GameSummary> {
+    const res = await fetch(`${API_BASE}/api/v1/games`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(config || { config: {} }),
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new APIError(data.code || "CREATE_FAILED", data.message || res.statusText, res.status);
+    }
+
+    return res.json();
+  }
+
+  async getInvitePreview(code: string): Promise<InvitePreview> {
+    const res = await fetch(`${API_BASE}/api/v1/invites/${code}`, {
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new APIError(
+        data.code || "INVITE_FETCH_FAILED",
+        data.message || res.statusText,
+        res.status
+      );
+    }
+
+    return res.json();
+  }
+
+  async acceptInvite(code: string): Promise<GameSummary> {
+    const res = await fetch(`${API_BASE}/api/v1/invites/${code}/accept`, {
+      method: "POST",
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new APIError(
+        data.code || "ACCEPT_INVITE_FAILED",
+        data.message || res.statusText,
+        res.status
+      );
+    }
+
+    return res.json();
+  }
+
+  async getMe() {
+    const res = await fetch(`${API_BASE}/api/v1/me`, {
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      throw new APIError("GET_ME_FAILED", res.statusText, res.status);
+    }
+
+    return res.json();
   }
 }
 

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { apiClient, APIError } from "../api/client";
 import { useGameStore } from "./gameStore";
+import { useGameFlowStore } from "./gameFlowStore";
 import type { LogEntry, BoardOp, Board } from "@engine";
 import { EMPTY_BOARD } from "@engine";
 
@@ -89,6 +90,7 @@ export const useAPIStore = create<APIStoreState & APIStoreActions>((set) => ({
     try {
       const summary = await apiClient.getGame();
       const gameStore = useGameStore.getState();
+      const flowStore = useGameFlowStore.getState();
 
       gameStore.setGameState({
         board: summary.board,
@@ -101,6 +103,9 @@ export const useAPIStore = create<APIStoreState & APIStoreActions>((set) => ({
         winner: summary.board.winner ? (summary.board.winner === "1" ? 0 : 1) : null,
         winReason: summary.board.phaseComment,
       });
+
+      // Update game flow state
+      flowStore.enterGame(summary);
 
       unsubscribe = await apiClient.subscribeToLog(
         initialOffset,

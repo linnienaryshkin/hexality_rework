@@ -23,7 +23,7 @@ import {
   type Board,
   type ClientAction,
 } from "@engine";
-import { GAME_STORE, type GameStore, type StoredGame } from "../../storage/game.store";
+import { GAME_STORE, type GameStore, type StoredGame } from "../storage/game.store";
 import { ApiException } from "../common/api-error";
 import { ClockService } from "./clock.service";
 import { EventsService, type InviteAcceptedEvent } from "./events.service";
