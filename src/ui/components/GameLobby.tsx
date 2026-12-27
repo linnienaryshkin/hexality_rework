@@ -1,32 +1,57 @@
 import { useState, useEffect } from "react";
+import type { CurrentUser } from "./SignIn";
 import { apiClient } from "../api/client";
 import { useGameFlowStore } from "../stores/gameFlowStore";
 import "./GameLobby.css";
 
-export function GameLobby() {
+export function GameLobby({ user }: { user: CurrentUser }) {
   const [mode, setMode] = useState<"choose" | "create" | "join">("choose");
   const [loading, setLoading] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [gameConfig, setGameConfig] = useState({
+    startMana: 1,
+    maxMana: 6,
+    turnMs: 86400000,
+  });
 
   const { startLoading, enterGame, setError: setFlowError } = useGameFlowStore();
 
-  // Check for invite code in URL on mount
+  const handleJoinViaUrl = async (code: string) => {
+    setLoading(true);
+    setError(null);
+    startLoading(code);
+
+    try {
+      const gameSummary = await apiClient.acceptInvite(code);
+      const newUrl = `${window.location.origin}?gameId=${gameSummary.id}`;
+      window.history.replaceState({ gameId: gameSummary.id }, "", newUrl);
+      enterGame(gameSummary);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Failed to join game";
+      setError(message);
+      setFlowError(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Check for invite code on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("invite");
     if (code) {
       handleJoinViaUrl(code);
     }
-  }, []);
+  }, [startLoading, enterGame, setFlowError]);
 
   const handleCreateGame = async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const gameSummary = await apiClient.createGame({ config: {} });
+      const gameSummary = await apiClient.createGame({ config: gameConfig });
       enterGame(gameSummary);
 
       // Show invite link to creator
@@ -64,30 +89,19 @@ export function GameLobby() {
     }
   };
 
-  const handleJoinViaUrl = async (code: string) => {
-    setLoading(true);
-    setError(null);
-    startLoading(code); // temp gameId for flow
-
-    try {
-      const gameSummary = await apiClient.acceptInvite(code);
-      // Update URL and transition to game
-      const newUrl = `${window.location.origin}?gameId=${gameSummary.id}`;
-      window.history.replaceState({ gameId: gameSummary.id }, "", newUrl);
-      enterGame(gameSummary);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Failed to join game";
-      setError(message);
-      setFlowError(message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="game-lobby">
       {mode === "choose" && (
         <div className="lobby-choose">
+          <div className="user-header">
+            {user.avatarUrl && (
+              <img src={user.avatarUrl} alt={user.displayName} className="avatar" />
+            )}
+            <div>
+              <h3>{user.displayName}</h3>
+            </div>
+          </div>
+
           <h1>Hexality</h1>
           <p>A turn-based hex-board strategy game</p>
 
@@ -121,6 +135,54 @@ export function GameLobby() {
       {mode === "create" && (
         <div className="lobby-create">
           <h2>Create a New Game</h2>
+          <p>Configure game settings:</p>
+
+          {!inviteLink ? (
+            <div className="config-section">
+              <div className="config-row">
+                <label>Starting Mana:</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="6"
+                  value={gameConfig.startMana}
+                  onChange={(e) =>
+                    setGameConfig({ ...gameConfig, startMana: parseInt(e.target.value) })
+                  }
+                  disabled={loading}
+                  className="config-input"
+                />
+              </div>
+              <div className="config-row">
+                <label>Max Mana:</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="6"
+                  value={gameConfig.maxMana}
+                  onChange={(e) =>
+                    setGameConfig({ ...gameConfig, maxMana: parseInt(e.target.value) })
+                  }
+                  disabled={loading}
+                  className="config-input"
+                />
+              </div>
+              <div className="config-row">
+                <label>Turn Time (seconds):</label>
+                <input
+                  type="number"
+                  min="30"
+                  step="30"
+                  value={gameConfig.turnMs / 1000}
+                  onChange={(e) =>
+                    setGameConfig({ ...gameConfig, turnMs: parseInt(e.target.value) * 1000 })
+                  }
+                  disabled={loading}
+                  className="config-input"
+                />
+              </div>
+            </div>
+          ) : null}
 
           {inviteLink ? (
             <div className="invite-section">
