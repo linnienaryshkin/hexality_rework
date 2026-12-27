@@ -7,7 +7,7 @@ import {
   SetMetadata,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import type { PublicUser } from "@server";
+import type { PublicUser } from "@api";
 import { ApiException } from "../common/api-error";
 import { SESSION_COOKIE, type CookieRequest } from "../common/cookies";
 import { AUTH_PROVIDER, type AuthProvider } from "./auth.provider";

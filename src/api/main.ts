@@ -1,7 +1,7 @@
 import "reflect-metadata";
 import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import { API_PREFIX } from "@server";
+import { API_PREFIX } from "@api";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app.setup";
 

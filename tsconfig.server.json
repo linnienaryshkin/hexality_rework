@@ -11,6 +11,6 @@
     "outDir": "dist-server",
     "rootDir": "src"
   },
-  "include": ["src/server/**/*", "src/api/**/*", "src/engine/**/*", "src/storage/**/*"],
+  "include": ["src/api/**/*", "src/engine/**/*", "src/storage/**/*"],
   "exclude": ["src/web/**", "src/**/*.test.ts", "node_modules", "dist", "dist-server"]
 }

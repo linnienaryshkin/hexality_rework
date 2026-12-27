@@ -1,4 +1,4 @@
-import type { GameId, GamePage, GameStatus, GameSummary, UserId } from "@server";
+import type { GameId, GamePage, GameStatus, GameSummary, UserId } from "@api";
 import type { Board, LogEntry } from "@engine";
 import type {
   GameStore,

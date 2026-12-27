@@ -3,7 +3,7 @@ import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { API_PREFIX, UserId, type PublicUser } from "@server";
+import { API_PREFIX, UserId, type PublicUser } from "@api";
 import { EMPTY_BOARD, fold, type LogEntry } from "@engine";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app.setup";

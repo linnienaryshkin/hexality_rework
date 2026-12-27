@@ -52,6 +52,7 @@
 | **Turn** | One player's full action window, ending when they run out of mana or manually end their turn. |
 | **Action** | One atomic thing that happens in the game: a piece attacks (`melee`, `shoot`, `strike`, `scare`), moves, is rallied or swapped, jumps on a trampoline; a pickup appears (`manaSpawn`) or is collected (`manaCollect`); a player ends their turn (`endTurn`). Everything that happens is an Action. |
 | **Action Log** | The append-only record of every Action, processed first in, first out. Re-running it from an empty board gives the current board. Shown to players as the Action Log in the menu. |
+| **Game** | A package entity for board, action log, and the rest of meta info |
 | **Crown** | Win condition: get your king onto the Crown hex 👑 (center of the board), by any means. |
 | **Regicide** | Win condition: kill the enemy king. |
 
@@ -68,7 +69,7 @@
 ### Design Pillars
 
 - **Each decision has a cost** — resources are limited and must be managed carefully
-- **Games end fast** — each session is under 10 minutes
+- **Games end fast** — each game is under 10 minutes
 - **Little randomness in gameplay** — no dice or cards; the only RNG is army setup and where the ManaPickup spawns (both are written to the Action Log, so replay is exact)
 - **Mobile-first** — minimum UI, tap-to-act (mobile-friendly) UX
 - **Board is the gameplay** — all actions are hex-targeted, no sub-menus, no hidden information

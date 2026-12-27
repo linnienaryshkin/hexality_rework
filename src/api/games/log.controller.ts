@@ -19,7 +19,7 @@ import {
   SSE_HEARTBEAT_MS,
   type LogEvent,
   type PublicUser,
-} from "@server";
+} from "@api";
 import { ClientActionZod } from "@engine";
 import { CurrentUser } from "../auth/session.guard";
 import { ZodValidationPipe } from "../common/zod.pipe";

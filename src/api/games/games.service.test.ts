@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UserId, type PublicUser } from "@server";
+import { UserId, type PublicUser } from "@api";
 import { PLAYER_ACTORS } from "@engine";
 import { InMemoryGameStore } from "../../storage/memory.game.store";
 import { ClockService } from "./clock.service";

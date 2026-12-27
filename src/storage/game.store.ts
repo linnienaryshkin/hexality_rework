@@ -1,4 +1,4 @@
-import type { Game, GameId, GamePage, GameStatus, UserId } from "@server";
+import type { Game, GameId, GamePage, GameStatus, UserId } from "@api";
 import type { ActorId, Board, LogEntry } from "@engine";
 
 export const GAME_STORE = Symbol("GAME_STORE");

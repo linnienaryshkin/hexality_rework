@@ -13,9 +13,9 @@
     "lint": "eslint src",
     "format": "prettier --write src",
     "prepare": "husky",
-    "server:dev": "tsx watch src/server/main.ts",
-    "server:build": "tsc -p tsconfig.server.json",
-    "server:start": "node dist-server/server/main.js"
+    "api:dev": "tsx watch src/api/main.ts",
+    "api:build": "tsc -p tsconfig.api.json",
+    "api:start": "node dist-api/api/main.js"
   },
   "lint-staged": {
     "*.ts": [

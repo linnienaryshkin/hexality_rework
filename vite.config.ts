@@ -5,7 +5,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@engine": "/src/engine/index",
-      "@server": "/src/server/index",
+      "@api": "/src/api/index",
     },
   },
 });

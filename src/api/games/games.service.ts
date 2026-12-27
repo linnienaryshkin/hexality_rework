@@ -10,7 +10,7 @@ import {
   type InvitePreview,
   type PublicUser,
   type UserId,
-} from "@server";
+} from "@api";
 import {
   DEFAULT_CONFIG,
   EMPTY_BOARD,

@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
-import type { PublicUser } from "@server";
+import type { PublicUser } from "@api";
 
 export const AUTH_PROVIDER = Symbol("AUTH_PROVIDER");
 

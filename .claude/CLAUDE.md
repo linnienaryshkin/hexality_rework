@@ -40,7 +40,7 @@ Never bypass with `--no-verify`. Before finishing any task, run all three gates 
 **Hexality** is a turn-based hex-board strategy game built with TypeScript/Vite. The codebase is organized by module responsibility:
 
 - **Engine** (`src/engine/`): Pure game rules, zero DOM/side effects. The source of truth. Exports via `@engine` path alias.
-- **Server** (`src/server/`): NestJS API, DTOs, storage interfaces. Exports via `@server` path alias.
+- **Server** (`src/api/`): NestJS API, DTOs, storage interfaces. Exports via `@api` path alias.
   - `dto/`: HTTP request/response schemas and types (Zod, shared with clients).
   - `games/`, `auth/`, `common/`: NestJS modules and services.
 - **Storage** (`src/storage/`): Storage interfaces and in-memory implementations.
@@ -56,11 +56,11 @@ Clear boundaries: each module owns its types, nothing is re-exported cross-modul
 
 - **`@engine`** — Engine types and functions only. Import engine types from here: `Board`, `LogEntry`, `Actor`, `Hex`, `LogAction`, `createGame`, `write`, `fold`, `getLegalActions`, action constructors (`act`, `endTurn`, `resign`, etc.).
 
-- **`@server`** — HTTP DTOs (Zod schemas + types) and server-specific types. Import from here for: HTTP contracts (`ClientAction`, routes), user/game types (`UserId`, `PublicUser`, `GameSummary`, `GameId`, `CreateGame`), error types (`ErrorCode`, `ApiError`, `ApiException`).
+- **`@api`** — HTTP DTOs (Zod schemas + types) and server-specific types. Import from here for: HTTP contracts (`ClientAction`, routes), user/game types (`UserId`, `PublicUser`, `GameSummary`, `GameId`, `CreateGame`), error types (`ErrorCode`, `ApiError`, `ApiException`).
 
 - **Storage** (`src/storage/`) — Storage interfaces and implementations. Imported directly (no alias). Clean separation: interfaces (`GameStore`, `UserStore`) are in `.ts`, in-memory impls in `memory.*.ts`.
 
-**Within modules**: use relative imports. **Cross-module**: use `@engine` or `@server` paths. Never import internal modules (e.g., don't do `import ... from "@engine/actions"`).
+**Within modules**: use relative imports. **Cross-module**: use `@engine` or `@api` paths. Never import internal modules (e.g., don't do `import ... from "@engine/actions"`).
 
 ## Architecture
 
@@ -157,10 +157,10 @@ Build scenarios with helpers like `stateWith` (see `log.test.ts`) that create em
 
 The server is under development. It runs the engine on the server side to validate actions, maintains game state, and streams to clients.
 
-- **`src/server/main.ts`** — Entry point. NestJS app setup.
-- Run dev: `npm run server:dev` (watches with tsx).
-- Build: `npm run server:build` → `dist-server/` with `tsconfig.server.json`.
-- Start built server: `npm run server:start`.
+- **`src/api/main.ts`** — Entry point. NestJS app setup.
+- Run dev: `npm run api:dev` (watches with tsx).
+- Build: `npm run api:build` → `dist-server/` with `tsconfig.server.json`.
+- Start built server: `npm run api:start`.
 
 Contracts (Zod schemas) live in `src/api/` and are shared between server and clients.
 

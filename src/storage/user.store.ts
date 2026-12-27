@@ -1,4 +1,4 @@
-import type { Me, PublicUser, UserId } from "@server";
+import type { Me, PublicUser, UserId } from "@api";
 
 export const USER_STORE = Symbol("USER_STORE");
 

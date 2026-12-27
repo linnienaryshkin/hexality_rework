@@ -5,7 +5,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { API_PREFIX, UserId, type PublicUser } from "@server";
+import { API_PREFIX, UserId, type PublicUser } from "@api";
 import { AppModule } from "./app.module";
 import { configureApp } from "./app.setup";
 import { DevAuthProvider } from "./auth/auth.provider";
