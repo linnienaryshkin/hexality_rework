@@ -1,6 +1,4 @@
-import type { Aimed } from "./actions";
-
-export type PlayerId = 0 | 1;
+import type { AimedId } from "./model";
 
 export type PieceType = "king" | "witch" | "ghost" | "assassin" | "soldier" | "archer";
 
@@ -23,17 +21,10 @@ export interface PieceDef {
    * action, the one earliest in this list is used. Walk is just another action and
    * is listed last.
    */
-  actions: Aimed["id"][];
+  actions: AimedId[];
   armyCost: number;
   icon: string;
   name: string;
-}
-
-export interface Piece {
-  id: string;
-  type: PieceType;
-  role: PieceRole;
-  owner: PlayerId;
 }
 
 export const KING_TYPES: KingType[] = ["king"];

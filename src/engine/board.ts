@@ -1,4 +1,6 @@
-import { Hex, hex, key } from "./hex";
+import { equals, hex, key } from "./hex";
+import type { Hex } from "./hex";
+import type { Cell } from "./model";
 
 // Static board layout. Kept separate from game.ts so the action log and
 // action handlers can read it without importing game.ts (circular).
@@ -58,4 +60,24 @@ export const SPECIAL_HEX_KEYS = new Set<string>([
 
 export function makeStones(): Set<string> {
   return new Set(STONE_HEXES.map(key));
+}
+
+const STONE_KEYS = new Set(STONE_HEXES.map(key));
+
+/** Returns the standard radius-4 map as `Cell[]` (plain, stone, crown, and trampoline cells). */
+export function standardMap(): Cell[] {
+  return boardHexes().map((h) => {
+    const k = key(h);
+    if (equals(h, CROWN)) {
+      return { hex: h, type: "crown" };
+    }
+    if (STONE_KEYS.has(k)) {
+      return { hex: h, type: "stone" };
+    }
+    const landing = TRAMPOLINE_SOURCES.get(k);
+    if (landing) {
+      return { hex: h, type: "trampoline", to: landing };
+    }
+    return { hex: h, type: "plain" };
+  });
 }

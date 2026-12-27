@@ -1,84 +1,110 @@
-import { key } from "../engine/hex";
+import { ACTIONS, PLAYER_ACTORS } from "../engine/game";
 import type { Hex } from "../engine/hex";
+import type { ActorId } from "../engine/model";
 import { PIECE_DEFS } from "../engine/pieces";
-import type { PlayerId } from "../engine/pieces";
-import { ACTIONS } from "../engine/game";
-import type { WinReason } from "../engine/state";
 import type { Frame } from "./playback";
 
-export const PLAYER_LABEL = ["⚜️ Kingdom", "☠️ Dominion"];
-export const PLAYER_COLOR = ["#9c6fff", "#ff8c42"];
+export const PLAYER_LABEL: Record<ActorId, string> = {
+  [PLAYER_ACTORS[0]]: "⚜️ Kingdom",
+  [PLAYER_ACTORS[1]]: "☠️ Dominion",
+};
 
-/** One line of the Action Log, in the full (menu) and compact (sidebar strip) forms. */
+export const PLAYER_COLOR: Record<ActorId, string> = {
+  [PLAYER_ACTORS[0]]: "#9c6fff",
+  [PLAYER_ACTORS[1]]: "#ff8c42",
+};
+
 export interface LogLine {
   html: string;
   compact: string;
-  player?: PlayerId;
-  /** Highlighted line: game events rather than something a player did. */
+  actor?: ActorId;
   event: boolean;
 }
 
 const hexLabel = (h: Hex) => `(${h.q},${h.r})`;
-const who = (p: PlayerId) => `<span style="color:${PLAYER_COLOR[p]}">${PLAYER_LABEL[p]}</span>`;
+const who = (actor: ActorId) =>
+  `<span style="color:${PLAYER_COLOR[actor] ?? "#fff"}">${PLAYER_LABEL[actor] ?? actor}</span>`;
 
-export function describeEndTurn(player: PlayerId): LogLine {
-  return { html: `${who(player)} ended their turn`, compact: "— end turn", player, event: false };
+export function describeEndTurn(actor: ActorId): LogLine {
+  return {
+    html: `${who(actor)} ended their turn`,
+    compact: "— end turn",
+    actor,
+    event: false,
+  };
 }
 
-/** The log line for one applied Action, or null for Actions that aren't worth a line (setup). */
 export function describeFrame(frame: Frame): LogLine | null {
-  const a = frame.action;
+  const a = frame.entry.action;
   switch (a.id) {
     case "endTurn":
+    case "cellSpawn":
       return null;
 
     case "gameEnd":
-      return describeWin(a.winner, a.reason);
+      return describeWin(a.winner, a.comment);
 
     case "gameStart":
       return { html: "Game starts", compact: "⚔ game starts", event: true };
 
     case "pieceSpawn": {
+      if (a.piece.type === "mana") {
+        return {
+          html: `🔷 Mana pickup appeared at ${hexLabel(a.piece.hex)}`,
+          compact: "🔷 pickup appeared",
+          event: true,
+        };
+      }
       const icon = PIECE_DEFS[a.piece.type].icon;
       return {
-        html: `${who(a.piece.owner)} ${icon} appeared at ${hexLabel(a.hex)}`,
+        html: `${who(a.piece.owner)} ${icon} appeared at ${hexLabel(a.piece.hex)}`,
         compact: `${icon} appeared`,
-        player: a.piece.owner,
+        actor: a.piece.owner,
         event: true,
       };
     }
 
     case "jump": {
-      const piece = frame.board.pieces.get(key(a.to));
-      if (!piece) return null;
+      const piece = frame.board.pieces[a.pieceId];
+      if (!piece || piece.type === "mana") return null;
       const icon = PIECE_DEFS[piece.type].icon;
       return {
         html: `${who(piece.owner)} ${icon} jumped ${hexLabel(a.from)} → ${hexLabel(a.to)} ☄️`,
         compact: `${icon} ☄️ jumped`,
-        player: piece.owner,
+        actor: piece.owner,
         event: false,
       };
     }
 
-    case "manaSpawn":
+    case "manaCollect":
       return {
-        html: `🔷 Mana pickup appeared at ${hexLabel(a.hex)}`,
-        compact: "🔷 pickup appeared",
+        html: `${who(a.actor)} 🔷 collected the mana pickup`,
+        compact: "🔷 collected",
+        actor: a.actor,
         event: true,
       };
 
-    case "manaCollect":
+    case "resign":
       return {
-        html: `${who(a.owner)} 🔷 collected the mana pickup`,
-        compact: "🔷 collected",
-        player: a.owner,
+        html: `${who(frame.entry.by)} resigned`,
+        compact: "🏳 resigned",
+        actor: frame.entry.by,
+        event: true,
+      };
+
+    case "timeout":
+      return {
+        html: `${who(a.actor)} timed out`,
+        compact: "⌛ timeout",
+        actor: a.actor,
         event: true,
       };
 
     default: {
-      // A targeted ability: the caster stood on `from` before it resolved
-      const caster = frame.before.pieces.get(key(a.from));
-      if (!caster) return null;
+      const caster = Object.values(frame.before.pieces).find(
+        (p) => p.type !== "mana" && p.hex.q === a.from.q && p.hex.r === a.from.r
+      );
+      if (!caster || caster.type === "mana") return null;
       const icon = PIECE_DEFS[caster.type].icon;
       const label = ACTIONS[a.id].label.toLowerCase();
       const dest =
@@ -88,28 +114,34 @@ export function describeFrame(frame: Frame): LogLine | null {
       return {
         html: `${who(caster.owner)} ${icon} ${label}${dest}`,
         compact: `${icon} ${label}`,
-        player: caster.owner,
+        actor: caster.owner,
         event: false,
       };
     }
   }
 }
 
-/** The line for the Action after which the game ended: a king was killed, or a king reached the Crown. */
-export function describeWin(winner: PlayerId, reason: WinReason | null): LogLine {
-  const crown = reason === "crown";
-  if (reason === "annihilation") {
+export function describeWin(winner: ActorId | null, comment: string): LogLine {
+  if (!winner) {
+    return { html: `Draw — ${comment}`, compact: `draw`, event: true };
+  }
+  if (comment === "annihilation") {
     return {
       html: `${who(winner)} wins — Annihilation! 💀`,
       compact: "💀 annihilation!",
       event: true,
     };
   }
+  if (comment === "crown") {
+    return {
+      html: `${who(winner)} king reached the center — Crown victory! 👑`,
+      compact: "👑 crown!",
+      event: true,
+    };
+  }
   return {
-    html: crown
-      ? `${who(winner)} king reached the center — Crown victory! 👑`
-      : `${who(winner)} wins — Regicide! ⚔️`,
-    compact: crown ? "👑 crown!" : "⚔️ regicide!",
+    html: `${who(winner)} wins — ${comment}! ⚔️`,
+    compact: `⚔️ ${comment}!`,
     event: true,
   };
 }

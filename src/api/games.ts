@@ -14,9 +14,14 @@ export type GameId = z.infer<typeof GameId>;
 export const ActorUsers = z.record(ActorId, PublicUser.nullable());
 export type ActorUsers = z.infer<typeof ActorUsers>;
 
+/** High-level lifecycle of the GAME, independent of the engine's `Board.phase`. */
+export const GameStatus = z.enum(["waiting", "active", "finished", "cancelled"]);
+export type GameStatus = z.infer<typeof GameStatus>;
+
 /** A GAME without its LOG: lists, and the `game` SSE event. */
 export const GameSummary = z.object({
   id: GameId,
+  status: GameStatus,
   createdBy: PublicUser,
   createdAt: Timestamp,
   config: GameConfig,
@@ -58,6 +63,8 @@ export const InviteCode = z.string().regex(/^[A-Z0-9]{6}$/);
 export const InvitePreview = z.object({
   gameId: GameId,
   host: PublicUser,
+  /** The specific actor seat the accepting user will join as. */
+  actor: ActorId,
   config: GameConfig,
   createdAt: Timestamp,
 });

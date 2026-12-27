@@ -1,17 +1,22 @@
 import { Hex, toPixel, key, equals } from "../engine/hex";
-import type { GameState } from "../engine/state";
 import {
-  boardHexes,
-  applyAction,
-  act,
-  LegalAction,
+  ACTIONS,
   CROWN,
-  TRAMPOLINE_PAIRS,
+  DEFAULT_CONFIG,
+  PLAYER_ACTORS,
   TRAMPOLINE_LANDING_KEYS,
+  TRAMPOLINE_PAIRS,
+  act,
+  boardHexes,
+  manaAt,
+  pieceAt,
+  write,
 } from "../engine/game";
+import type { LegalAction } from "../engine/game";
+import type { ActorId, Board, GameConfig } from "../engine/model";
 import type { Frame } from "./playback";
-import { ACTIONS } from "../engine/game";
-import { PieceType, PlayerId, PIECE_DEFS } from "../engine/pieces";
+import { PIECE_DEFS } from "../engine/pieces";
+import type { PieceType } from "../engine/pieces";
 import { previewAction } from "./input";
 
 const HEX_SIZE = 36;
@@ -52,14 +57,14 @@ const COLORS = {
     trampolineLanding: "#6a3808",
   },
   pieceStroke: {
-    0: "#9c6fff",
-    1: "#ff9c3a",
-  } as Record<PlayerId, string>,
+    [PLAYER_ACTORS[0]]: "#9c6fff",
+    [PLAYER_ACTORS[1]]: "#ff9c3a",
+  } as Record<ActorId, string>,
 };
 
-const OWNER_DOT: Record<PlayerId, string> = {
-  0: "#9c6fff",
-  1: "#ff9c3a",
+const OWNER_DOT: Record<ActorId, string> = {
+  [PLAYER_ACTORS[0]]: "#9c6fff",
+  [PLAYER_ACTORS[1]]: "#ff9c3a",
 };
 
 export interface RenderOptions {
@@ -95,9 +100,10 @@ const pieceEls = new Map<string, SVGGElement>();
  */
 export function renderBoard(
   svg: SVGSVGElement,
-  state: GameState,
+  board: Board,
   opts: RenderOptions,
-  frame?: Frame
+  frame?: Frame,
+  config: GameConfig = DEFAULT_CONFIG
 ): void {
   const hexes = boardHexes();
   const pixels = hexes.map((h) => toPixel(h, HEX_SIZE));
@@ -134,7 +140,7 @@ export function renderBoard(
       g.appendChild(poly);
 
       // Stone decoration
-      if (state.board.stones.has(key(h))) {
+      if (board.hexes[key(h)]?.type === "stone") {
         const t = createSVGEl("text");
         t.setAttribute("x", String(x + ox));
         t.setAttribute("y", String(y + oy + HEX_SIZE * 0.38));
@@ -178,10 +184,10 @@ export function renderBoard(
   for (const g of Array.from(hexLayer!.children) as SVGGElement[]) {
     const hKey = g.getAttribute("data-hex")!;
     const manaEl = g.querySelector("[data-mana-pickup]") as SVGTextElement | null;
-    const hasMana = state.board.pickup === hKey;
+    const [q, r] = hKey.split(",").map(Number);
+    const hasMana = manaAt(board, { q, r }) !== undefined;
 
     if (hasMana && !manaEl) {
-      const [q, r] = hKey.split(",").map(Number);
       const { x, y } = toPixel({ q, r }, HEX_SIZE);
       const t = createSVGEl("text");
       t.setAttribute("x", String(x + ox));
@@ -192,9 +198,11 @@ export function renderBoard(
       t.setAttribute("data-mana-pickup", "1");
       t.textContent = "🔷";
       g.appendChild(t);
-      if (frame?.action.id === "manaSpawn") fadeIn(t);
+      if (frame?.entry.action.id === "pieceSpawn" && frame.entry.action.piece.type === "mana") {
+        fadeIn(t);
+      }
     } else if (!hasMana && manaEl) {
-      if (frame?.action.id === "manaCollect") fadeOut(manaEl);
+      if (frame?.entry.action.id === "manaCollect") fadeOut(manaEl);
       else manaEl.remove();
     }
   }
@@ -220,9 +228,9 @@ export function renderBoard(
     const [q, r] = hKey.split(",").map(Number);
     const h = { q, r };
     const poly = g.children[0] as SVGPolygonElement;
-    const isStone = state.board.stones.has(hKey);
+    const isStone = board.hexes[hKey]?.type === "stone";
     const isCrown = equals(h, CROWN);
-    const isManaPickup = state.board.pickup === hKey;
+    const isManaPickup = manaAt(board, h) !== undefined;
     const isTrampoline = TRAMPOLINE_SOURCE_KEYS.has(hKey);
     const isTrampolineLanding = TRAMPOLINE_LANDING_KEYS.has(hKey);
     const isSelected = !isStone && opts.selected !== null && equals(h, opts.selected);
@@ -299,22 +307,20 @@ export function renderBoard(
   // Reconcile piece layer
   const seenIds = new Set<string>();
 
-  for (const [hKey, piece] of state.board.pieces) {
-    const [q, r] = hKey.split(",").map(Number);
-    const { x, y } = toPixel({ q, r }, HEX_SIZE);
+  for (const piece of Object.values(board.pieces)) {
+    if (piece.type === "mana") continue;
+    const hKey = key(piece.hex);
+    const { x, y } = toPixel(piece.hex, HEX_SIZE);
     const cx = x + ox;
     const cy = y + oy;
     seenIds.add(piece.id);
 
-    let timesUsed = 0;
-    for (const [k, v] of state.meta.exhaustion) {
-      if (k.startsWith(piece.id + ":")) timesUsed += v;
-    }
+    const timesUsed = piece.exhausted;
 
     const existing = pieceEls.get(piece.id);
     if (existing) {
       if (existing.getAttribute("data-hex") !== hKey) {
-        const jumped = frame?.action.id === "jump" && frame.action.pieceId === piece.id;
+        const jumped = frame?.entry.action.id === "jump" && frame.entry.action.pieceId === piece.id;
         if (jumped) animateJump(existing, cx, cy);
         else animateWalk(existing, cx, cy);
         existing.setAttribute("data-hex", hKey);
@@ -324,7 +330,7 @@ export function renderBoard(
       const g = buildPieceEl(piece.type, piece.owner, piece.id, hKey, cx, cy, timesUsed);
       pieceLayer!.appendChild(g);
       pieceEls.set(piece.id, g);
-      if (frame?.action.id === "pieceSpawn") fadeIn(g);
+      if (frame?.entry.action.id === "pieceSpawn") fadeIn(g);
     }
   }
 
@@ -339,8 +345,8 @@ export function renderBoard(
   if (opts.selected && opts.hoveredHex) {
     const hovKey = key(opts.hoveredHex);
     const isLegalActionDest = legalWalkKeys.has(hovKey);
-    const selectedPiece = state.board.pieces.get(key(opts.selected));
-    if (isLegalActionDest && selectedPiece) {
+    const selectedPiece = pieceAt(board, opts.selected);
+    if (isLegalActionDest && selectedPiece && selectedPiece.type !== "mana") {
       const { x, y } = toPixel(opts.hoveredHex, HEX_SIZE);
       const g = buildPieceEl(
         selectedPiece.type,
@@ -358,7 +364,7 @@ export function renderBoard(
 
   // Forced-move outcome (where the target will flee / be pulled, and who dies)
   if (preview && (preview.actionId === "scare" || preview.actionId === "pull")) {
-    drawForcedMovePreview(state, preview, ox, oy);
+    drawForcedMovePreview(board, preview, ox, oy, config);
   }
 
   // Action label (name + mana cost) over the hex a click would act on
@@ -374,34 +380,47 @@ export function renderBoard(
  * would die gets a red cross. Reflects crushes and trampoline chains exactly,
  * because it uses the real engine.
  */
-function drawForcedMovePreview(state: GameState, action: LegalAction, ox: number, oy: number) {
-  const after = applyAction(state, act(action.actionId, action.from, action.to));
+function drawForcedMovePreview(
+  board: Board,
+  action: LegalAction,
+  ox: number,
+  oy: number,
+  config: GameConfig
+) {
+  const by = board.actorTurn ?? PLAYER_ACTORS[0];
+  const res = write(
+    board,
+    { by, action: act(action.actionId, action.from, action.to) },
+    { config, now: 0, rng: () => 0.99 }
+  );
+  const after = res?.board ?? board;
 
-  const afterPos = new Map<string, string>();
-  for (const [k, p] of after.board.pieces) afterPos.set(p.id, k);
-
-  const casterId = state.board.pieces.get(key(action.from))?.id;
+  const casterId = pieceAt(board, action.from)?.id;
   const center = (hKey: string) => {
     const [q, r] = hKey.split(",").map(Number);
     const { x, y } = toPixel({ q, r }, HEX_SIZE);
     return { x: x + ox, y: y + oy };
   };
 
-  for (const [fromKey, piece] of state.board.pieces) {
-    if (piece.id === casterId) continue;
-    const toKey = afterPos.get(piece.id);
+  for (const piece of Object.values(board.pieces)) {
+    if (piece.type === "mana" || piece.id === casterId) continue;
+    const fromKey = key(piece.hex);
+    const afterPiece = after.pieces[piece.id];
     const color = PREVIEW_STROKE[action.overlay];
 
-    if (toKey === undefined) {
+    if (!afterPiece) {
       const c = center(fromKey);
       ghostLayer!.appendChild(buildCross(c.x, c.y));
-    } else if (toKey !== fromKey) {
-      const a = center(fromKey);
-      const b = center(toKey);
-      ghostLayer!.appendChild(buildArrow(a.x, a.y, b.x, b.y, color));
-      const g = buildPieceEl(piece.type, piece.owner, "__flee__", toKey, b.x, b.y, 0);
-      g.style.opacity = "0.55";
-      ghostLayer!.appendChild(g);
+    } else {
+      const toKey = key(afterPiece.hex);
+      if (toKey !== fromKey) {
+        const a = center(fromKey);
+        const b = center(toKey);
+        ghostLayer!.appendChild(buildArrow(a.x, a.y, b.x, b.y, color));
+        const g = buildPieceEl(piece.type, piece.owner, "__flee__", toKey, b.x, b.y, 0);
+        g.style.opacity = "0.55";
+        ghostLayer!.appendChild(g);
+      }
     }
   }
 }
@@ -583,7 +602,7 @@ function getCurrentTranslate(g: SVGGElement): { x: number; y: number } {
 
 function buildPieceEl(
   type: PieceType,
-  owner: PlayerId,
+  owner: ActorId,
   id: string,
   hKey: string,
   cx: number,

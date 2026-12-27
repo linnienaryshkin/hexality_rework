@@ -1,28 +1,78 @@
 import {
+  add,
+  DIRECTIONS,
+  distance,
+  equals,
   hex,
   key,
-  equals,
   neighbors,
-  distance,
-  add,
-  subtract,
-  DIRECTIONS,
   range as hexRange,
+  subtract,
 } from "./hex";
 import type { Hex } from "./hex";
-import { CROWN, TRAMPOLINE_SOURCES, isOnBoard } from "./board";
-import { jump, manaCollect, manaSpawn } from "./log";
-import { MAX_MANA, PICKUP_COOLDOWN, PICKUP_MANA } from "./rules";
-import type { Action, PlayerAction } from "./log";
+import {
+  blocksLos,
+  cellAt,
+  hasManaPickup,
+  isOnMap,
+  isPassable,
+  isSpawnable,
+  landingOf,
+  manaAt,
+  pieceAt,
+} from "./hexes";
+import { gameEnd, jump, manaCollect, pieceSpawn } from "./log";
+import { PLAYER_ACTORS, GAME_ACTOR } from "./model";
+import type {
+  Actor,
+  ActorId,
+  AimedId,
+  Board,
+  BoardPiece,
+  GameConfig,
+  LogAction,
+  Timestamp,
+} from "./model";
 import { PIECE_DEFS } from "./pieces";
-import type { OverlayKind, Piece, PlayerId } from "./pieces";
-import { exhaustCost, exhaustCount, findPiece, pieceAt, placePiece, removePiece } from "./state";
-import type { GameState } from "./state";
-import type { LegalAction } from "./game";
+import type { OverlayKind } from "./pieces";
+import { PICKUP_COOLDOWN, PICKUP_MANA, PICKUP_SPAWN_BASE, PICKUP_SPAWN_INCREMENT } from "./rules";
+
+/** Execution context injected into rules: never call `Date.now()` or `Math.random()` directly. */
+export interface Context {
+  config: GameConfig;
+  now: Timestamp;
+  rng: () => number;
+}
+
+export interface LegalAction {
+  from: Hex;
+  to: Hex;
+  cost: number;
+  actionId: AimedId;
+  overlay: OverlayKind;
+}
+
+/** Cost of an action for a piece that has already taken `exhausted` actions this turn. */
+export function exhaustCost(base: number, exhausted: number): number {
+  return base * (exhausted + 1);
+}
+
+/** Mana cap for a player actor given the number of turns they have started. */
+export function actorManaCap(actor: Actor, config: GameConfig): number {
+  return Math.min(config.startMana + Math.max(0, actor.turns - 1), config.maxMana);
+}
+
+export function isPlayerActor(actor: ActorId): boolean {
+  return PLAYER_ACTORS.includes(actor);
+}
+
+export function opponentOf(actor: ActorId): ActorId {
+  return actor === PLAYER_ACTORS[0] ? PLAYER_ACTORS[1] : PLAYER_ACTORS[0];
+}
 
 // --- Line of Sight ---
 
-export function hasLineOfSight(state: GameState, from: Hex, to: Hex): boolean {
+export function hasLineOfSight(board: Board, from: Hex, to: Hex): boolean {
   const n = distance(from, to);
   if (n <= 1) return true;
   for (let i = 1; i < n; i++) {
@@ -31,8 +81,8 @@ export function hasLineOfSight(state: GameState, from: Hex, to: Hex): boolean {
     const r = from.r + (to.r - from.r) * t;
     const rounded = hexRound(q, r);
     if (equals(rounded, from) || equals(rounded, to)) continue;
-    if (state.board.stones.has(key(rounded))) return false;
-    if (state.board.pieces.has(key(rounded))) return false;
+    if (blocksLos(board, rounded)) return false;
+    if (pieceAt(board, rounded)) return false;
   }
   return true;
 }
@@ -52,7 +102,7 @@ function hexRound(q: number, r: number): Hex {
 
 // --- Walk reachability (BFS around obstacles) ---
 
-export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex[] {
+export function bfsReachable(board: Board, from: Hex, maxSteps: number): Hex[] {
   const cost = new Map<string, number>();
   cost.set(key(from), 0);
   const queue: [number, Hex][] = [[0, from]];
@@ -63,13 +113,12 @@ export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex
     const [c, current] = queue.shift()!;
 
     for (const n of neighbors(current)) {
-      if (!isOnBoard(n)) continue;
-      if (state.board.stones.has(key(n))) continue;
+      if (!isPassable(board, n)) continue;
       const nKey = key(n);
       const newCost = c + 1;
       if (newCost > maxSteps) continue;
       if ((cost.get(nKey) ?? Infinity) <= newCost) continue;
-      if (state.board.pieces.has(nKey)) continue;
+      if (pieceAt(board, n)) continue;
       cost.set(nKey, newCost);
       result.push(n);
       queue.push([newCost, n]);
@@ -81,337 +130,186 @@ export function bfsReachable(state: GameState, from: Hex, maxSteps: number): Hex
 
 // --- Shared effects (pure) ---
 
-/** What running an Action produces: the new state and follow-up Actions for the log. */
 export interface Outcome {
-  state: GameState;
-  follow: Action[];
+  board: Board;
+  follow: LogAction[];
 }
 
-const ok = (state: GameState, ...follow: Action[]): Outcome => ({ state, follow });
+const ok = (board: Board, ...follow: LogAction[]): Outcome => ({ board, follow });
 
-/** Removes the piece on `h`. A dead king ends the game (first win counts). */
-function killAt(s: GameState, h: Hex): GameState {
-  const dead = pieceAt(s.board, h);
-  if (!dead) return s;
-  const next: GameState = { ...s, board: removePiece(s.board, h) };
-  if (s.meta.winner !== null) return next;
-  const winner = (1 - dead.owner) as PlayerId;
-  if (dead.role === "king") {
-    return { ...next, meta: { ...next.meta, winner, winReason: "regicide" } };
+function putPiece(board: Board, piece: BoardPiece): Board {
+  return { ...board, pieces: { ...board.pieces, [piece.id]: piece } };
+}
+
+function delPiece(board: Board, id: string): Board {
+  if (!(id in board.pieces)) return board;
+  const pieces = { ...board.pieces };
+  delete pieces[id];
+  return { ...board, pieces };
+}
+
+function putActor(board: Board, actor: Actor): Board {
+  return { ...board, actors: { ...board.actors, [actor.id]: actor } };
+}
+
+/** Merge follow-ups; if a `gameEnd` occurs, keep only the first `gameEnd`. */
+function mergeFollow(first: LogAction[], second: LogAction[]): LogAction[] {
+  const combined = [...first, ...second];
+  const end = combined.find((a) => a.id === "gameEnd");
+  return end ? [end] : combined;
+}
+
+/** Removes the non-mana piece on `h`. A dead king or last piece triggers `gameEnd`. */
+function killAt(board: Board, h: Hex): Outcome {
+  const dead = pieceAt(board, h);
+  if (!dead) return ok(board);
+  const next = delPiece(board, dead.id);
+  const winner = opponentOf(dead.owner);
+  if (dead.type === "king") {
+    return ok(next, gameEnd(winner, "regicide"));
   }
-  // Annihilation: the owner has no pieces left (only reachable on boards without a king).
-  const survivors = [...next.board.pieces.values()].some((p) => p.owner === dead.owner);
+  const survivors = Object.values(next.pieces).some(
+    (p) => p.type !== "mana" && p.owner === dead.owner
+  );
   if (!survivors) {
-    return { ...next, meta: { ...next.meta, winner, winReason: "annihilation" } };
+    return ok(next, gameEnd(winner, "annihilation"));
   }
-  return next;
+  return ok(next);
 }
 
-/** A king that stands on the Crown wins. */
-function crownWin(s: GameState, h: Hex): GameState {
-  const piece = pieceAt(s.board, h);
-  if (piece?.role !== "king" || !equals(h, CROWN) || s.meta.winner !== null) return s;
-  return { ...s, meta: { ...s.meta, winner: piece.owner, winReason: "crown" } };
+/** A king arriving on the Crown wins. */
+function crownWin(board: Board, h: Hex): LogAction[] {
+  const piece = pieceAt(board, h);
+  if (piece?.type !== "king") return [];
+  if (cellAt(board, h)?.type !== "crown") return [];
+  return [gameEnd(piece.owner, "crown")];
 }
 
-/** What an arrival on `h` triggers: a trampoline jump, or collecting the mana pickup. */
-function onArrival(s: GameState, h: Hex): Action[] {
-  const piece = pieceAt(s.board, h);
+/** What an arrival on `h` triggers: a trampoline jump or collecting a mana pickup. */
+function onArrival(board: Board, h: Hex): LogAction[] {
+  const piece = pieceAt(board, h);
   if (!piece) return [];
-  const landing = TRAMPOLINE_SOURCES.get(key(h));
+  const landing = landingOf(board, h);
   if (landing) return [jump(piece.id, h, landing)];
-  if (s.board.pickup === key(h)) return [manaCollect(h, piece.owner)];
+  const mana = manaAt(board, h);
+  if (mana) return [manaCollect(mana.id, piece.owner)];
   return [];
 }
 
-/** Moves a piece to an empty hex; null if blocked. */
-function relocate(s: GameState, from: Hex, to: Hex): Outcome | null {
-  const piece = pieceAt(s.board, from);
-  if (!piece || equals(from, to) || !isOnBoard(to)) return null;
-  if (s.board.pieces.has(key(to)) || s.board.stones.has(key(to))) return null;
-  const moved = crownWin({ ...s, board: placePiece(removePiece(s.board, from), to, piece) }, to);
-  return ok(moved, ...onArrival(moved, to));
+/** Moves a non-mana piece from `from` to an empty passable hex `to`. */
+function relocate(board: Board, from: Hex, to: Hex): Outcome | null {
+  const piece = pieceAt(board, from);
+  if (!piece || equals(from, to) || !isPassable(board, to)) return null;
+  if (pieceAt(board, to)) return null;
+  const moved = putPiece(board, { ...piece, hex: to });
+  const win = crownWin(moved, to);
+  if (win.length > 0) return { board: moved, follow: win };
+  return { board: moved, follow: onArrival(moved, to) };
 }
 
-/** Runs `second` on the result of `first`, merging follow-ups. Keeps `first` if `second` fails. */
-function then(first: Outcome, second: (st: GameState) => Outcome | null): Outcome {
-  const next = second(first.state);
-  return next ? { state: next.state, follow: [...first.follow, ...next.follow] } : first;
+function then(first: Outcome, second: (b: Board) => Outcome | null): Outcome {
+  const next = second(first.board);
+  if (!next) return first;
+  return { board: next.board, follow: mergeFollow(first.follow, next.follow) };
 }
 
-function swapPieces(s: GameState, h1: Hex, h2: Hex): Outcome | null {
-  const p1 = pieceAt(s.board, h1);
-  const p2 = pieceAt(s.board, h2);
+function swapPieces(board: Board, h1: Hex, h2: Hex): Outcome | null {
+  const p1 = pieceAt(board, h1);
+  const p2 = pieceAt(board, h2);
   if (!p1 || !p2 || p1.id === p2.id) return null;
-  const cleared = removePiece(removePiece(s.board, h1), h2);
-  let next: GameState = { ...s, board: placePiece(placePiece(cleared, h2, p1), h1, p2) };
-  next = crownWin(crownWin(next, h2), h1);
-  return ok(next, ...onArrival(next, h2), ...onArrival(next, h1));
+  let next = putPiece(board, { ...p1, hex: h2 });
+  next = putPiece(next, { ...p2, hex: h1 });
+  const win = mergeFollow(crownWin(next, h2), crownWin(next, h1));
+  if (win.length > 0) return { board: next, follow: win };
+  return { board: next, follow: mergeFollow(onArrival(next, h2), onArrival(next, h1)) };
+}
+
+function advanceTurn(board: Board, ctx: Context): Outcome | null {
+  const current = board.actorTurn;
+  if (board.phase !== "playing" || !current || !isPlayerActor(current)) return null;
+
+  const nextId = opponentOf(current);
+  const nextActorExisting = board.actors[nextId];
+  if (!nextActorExisting) return null;
+
+  const pieces: Record<string, BoardPiece> = {};
+  for (const [id, p] of Object.entries(board.pieces)) {
+    pieces[id] = p.owner === current && p.exhausted !== 0 ? { ...p, exhausted: 0 } : p;
+  }
+
+  const turns = nextActorExisting.turns + 1;
+  const nextActor: Actor = {
+    ...nextActorExisting,
+    turns,
+    mana: actorManaCap({ ...nextActorExisting, turns }, ctx.config),
+  };
+
+  let nextBoard: Board = {
+    ...board,
+    pieces,
+    actors: { ...board.actors, [nextId]: nextActor },
+    actorTurn: nextId,
+    turnDeadline: ctx.config.turnMs !== null ? ctx.now + ctx.config.turnMs : null,
+  };
+
+  const follow: LogAction[] = [];
+  const sysActor = board.actors[GAME_ACTOR];
+  if (sysActor?.spawner && !hasManaPickup(board)) {
+    let { cooldown, drought } = sysActor.spawner;
+    if (cooldown > 0) {
+      cooldown -= 1;
+    } else {
+      const chance = PICKUP_SPAWN_BASE + PICKUP_SPAWN_INCREMENT * drought;
+      const candidates = Object.values(board.hexes).filter(
+        (c) => isSpawnable(board, c.hex) && !pieceAt(board, c.hex)
+      );
+      if (candidates.length > 0 && ctx.rng() < chance) {
+        const idx = Math.min(candidates.length - 1, Math.floor(ctx.rng() * candidates.length));
+        const chosen = candidates[idx];
+        follow.push(
+          pieceSpawn({
+            id: `mana-${board.offset + 1}`,
+            type: "mana",
+            owner: GAME_ACTOR,
+            hex: chosen.hex,
+            exhausted: 0,
+          })
+        );
+      } else {
+        drought += 1;
+      }
+    }
+    nextBoard = putActor(nextBoard, { ...sysActor, spawner: { cooldown, drought } });
+  }
+
+  return ok(nextBoard, ...follow);
 }
 
 // --- The action table ---
 
-/** Every action: what a piece can do, plus the engine's own (end turn, jump, ...). */
-export type ActionId = Action["id"];
-
-/** Who an action can target. */
+export type ActionId = LogAction["id"];
 export type TargetFilter = "enemy-piece" | "ally-piece" | "any-piece" | "empty-hex";
+export type Aimed = Extract<LogAction, { id: AimedId }>;
 
-/** An action aimed by a player: it has a caster on `from` and a target hex. */
-export type Aimed = Extract<PlayerAction, { from: Hex }>;
-
-/**
- * One entry per Action id: everything about it in one place. Player-aimed actions also carry
- * their rules (cost, range, line of sight, ...), used both to list legal moves and to pay for
- * them. `run` validates, changes board/meta and returns follow-up Actions; null means the
- * Action is stale or invalid and is skipped.
- */
 export interface ActionSpec<K extends ActionId> {
   label: string;
-  /** Mana cost before exhaustion; present only for actions a piece can take. */
   cost?: number;
   range?: number;
   requiresLos?: boolean;
   overlay?: OverlayKind;
   target?: TargetFilter;
-  /** Target hexes are found by walking around obstacles (up to `range` steps). */
   reach?: boolean;
-  /** Extra per-target legality check. */
-  accepts?: (state: GameState, from: Hex, to: Hex) => boolean;
-  run: (state: GameState, action: Extract<Action, { id: K }>) => Outcome | null;
+  accepts?: (board: Board, from: Hex, to: Hex) => boolean;
+  run: (
+    board: Board,
+    by: ActorId,
+    action: Extract<LogAction, { id: K }>,
+    ctx: Context
+  ) => Outcome | null;
 }
 
-/** Wraps a piece action body with the shared rules: owner, known action, mana, exhaustion. */
-function paid(body: (s: GameState, a: Aimed) => Outcome | null) {
-  return (s: GameState, a: Aimed): Outcome | null => {
-    const piece = pieceAt(s.board, a.from);
-    if (!s.meta.started || !piece || piece.owner !== s.meta.currentPlayer) return null;
-    if (s.meta.winner !== null) return null;
-    if (!PIECE_DEFS[piece.type].actions.includes(a.id)) return null;
-    const cost = exhaustCost(ACTIONS[a.id].cost ?? 0, exhaustCount(s, piece.id));
-    if (s.meta.mana[s.meta.currentPlayer] < cost) return null;
-
-    const out = body(s, a);
-    if (!out) return null;
-
-    const mana = [...out.state.meta.mana] as [number, number];
-    mana[s.meta.currentPlayer] -= cost;
-    const exhaustion = new Map(out.state.meta.exhaustion);
-    const k = `${piece.id}:${a.id}`;
-    exhaustion.set(k, (exhaustion.get(k) ?? 0) + 1);
-    return { ...out, state: { ...out.state, meta: { ...out.state.meta, mana, exhaustion } } };
-  };
-}
-
-const kill = paid((s, a) => (pieceAt(s.board, a.to) ? ok(killAt(s, a.to)) : null));
-
-const pullHex = (s: GameState, from: Hex, to: Hex): Hex | null => {
-  const h = hexToward(to, from);
-  if (!h || !isOnBoard(h) || s.board.stones.has(key(h)) || s.board.pieces.has(key(h))) return null;
-  return h;
-};
-
-export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
-  walk: {
-    label: "Walk",
-    cost: 1,
-    range: 1,
-    requiresLos: false,
-    overlay: "walk",
-    target: "empty-hex",
-    reach: true,
-    run: paid((s, a) => relocate(s, a.from, a.to)),
-  },
-  melee: {
-    label: "Melee",
-    cost: 1,
-    range: 1,
-    requiresLos: false,
-    overlay: "attack",
-    target: "enemy-piece",
-    run: kill,
-  },
-  shoot: {
-    label: "Shoot",
-    cost: 2,
-    range: 2,
-    requiresLos: true,
-    overlay: "attack",
-    target: "enemy-piece",
-    run: kill,
-  },
-  /** Pull another piece one hex toward the caster. */
-  pull: {
-    label: "Pull",
-    cost: 2,
-    range: 3,
-    requiresLos: true,
-    overlay: "support",
-    target: "any-piece",
-    accepts: (s, from, to) => pullHex(s, from, to) !== null,
-    run: paid((s, a) => {
-      const pull = pieceAt(s.board, a.to) ? pullHex(s, a.from, a.to) : null;
-      return pull ? relocate(s, a.to, pull) : null;
-    }),
-  },
-  /** Like walk, but 2 hexes and over pieces and stones (only the landing hex must be free). */
-  fly: {
-    label: "Fly",
-    cost: 1,
-    range: 2,
-    requiresLos: false,
-    overlay: "walk",
-    target: "empty-hex",
-    accepts: (s, _from, to) => !s.board.stones.has(key(to)),
-    run: paid((s, a) => (distance(a.from, a.to) <= 2 ? relocate(s, a.from, a.to) : null)),
-  },
-  /** The caster teleports onto the target hex and kills what is there. */
-  strike: {
-    label: "Strike",
-    cost: 3,
-    range: 3,
-    requiresLos: true,
-    overlay: "attack",
-    target: "enemy-piece",
-    run: paid((s, a) =>
-      pieceAt(s.board, a.to) ? then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to)) : null
-    ),
-  },
-  /** The target flees one hex directly away; crushed by an edge, a stone, or another piece. */
-  scare: {
-    label: "Scare",
-    cost: 2,
-    range: 2,
-    requiresLos: true,
-    overlay: "attack",
-    target: "enemy-piece",
-    accepts: (_s, from, to) => straightDirection(from, to) !== null,
-    run: paid((s, a) => {
-      const dir = straightDirection(a.from, a.to);
-      if (!pieceAt(s.board, a.to) || !dir) return null;
-      const dest = add(a.to, dir);
-      if (!isOnBoard(dest) || s.board.stones.has(key(dest))) return ok(killAt(s, a.to));
-      if (pieceAt(s.board, dest)) return ok(killAt(killAt(s, a.to), dest));
-      return relocate(s, a.to, dest);
-    }),
-  },
-  /** Exchange two pieces: `to` and `to2`. */
-  swap: {
-    label: "Swap",
-    cost: 3,
-    range: 3,
-    requiresLos: true,
-    overlay: "support",
-    target: "any-piece",
-    run: paid((s, a) =>
-      a.to2 && swapPartners(s, a.from, a.to).some((h) => equals(h, a.to2!))
-        ? swapPieces(s, a.to, a.to2)
-        : null
-    ),
-  },
-
-  // Engine actions
-  endTurn: {
-    label: "End turn",
-    run: (s, a) => {
-      if (!s.meta.started || a.player !== s.meta.currentPlayer) return null;
-      const m = s.meta;
-      const next: PlayerId = m.currentPlayer === 0 ? 1 : 0;
-      const maxMana = [...m.maxMana] as [number, number];
-      maxMana[next] = Math.min(MAX_MANA, maxMana[next] + 1);
-      const mana = [...m.mana] as [number, number];
-      mana[next] = maxMana[next];
-      let { pickupCooldown, pickupDrought } = m;
-      const follow: Action[] = [];
-      if (s.board.pickup === null) {
-        if (pickupCooldown > 0) pickupCooldown -= 1;
-        else if (a.spawn) follow.push(manaSpawn(a.spawn));
-        else pickupDrought += 1;
-      }
-      const meta = {
-        ...m,
-        currentPlayer: next,
-        turn: m.turn + 1,
-        mana,
-        maxMana,
-        exhaustion: new Map<string, number>(),
-        pickupCooldown,
-        pickupDrought,
-      };
-      return ok({ ...s, meta }, ...follow);
-    },
-  },
-
-  pieceSpawn: {
-    label: "Piece spawn",
-    run: (s, a) => {
-      const k = key(a.hex);
-      if (s.board.pieces.has(k) || s.board.stones.has(k) || findPiece(s.board, a.piece.id)) {
-        return null;
-      }
-      return ok({ ...s, board: placePiece(s.board, a.hex, a.piece) });
-    },
-  },
-  manaSpawn: {
-    label: "Mana spawn",
-    run: (s, a) => {
-      const k = key(a.hex);
-      if (s.board.pickup !== null || s.board.pieces.has(k) || s.board.stones.has(k)) return null;
-      return ok({
-        ...s,
-        board: { ...s.board, pickup: k },
-        meta: { ...s.meta, pickupDrought: 0 },
-      });
-    },
-  },
-  manaCollect: {
-    label: "Mana collect",
-    run: (s, a) => {
-      if (s.board.pickup !== key(a.hex)) return null;
-      const mana = [...s.meta.mana] as [number, number];
-      mana[a.owner] = Math.min(s.meta.maxMana[a.owner], mana[a.owner] + PICKUP_MANA);
-      return ok({
-        ...s,
-        board: { ...s.board, pickup: null },
-        meta: { ...s.meta, mana, pickupCooldown: PICKUP_COOLDOWN, pickupDrought: 0 },
-      });
-    },
-  },
-  /** Trampoline: kills whoever is on the landing hex, then relocates. */
-  jump: {
-    label: "Jump",
-    run: (s, a) => {
-      const piece = pieceAt(s.board, a.from);
-      if (!piece || piece.id !== a.pieceId) return null;
-      return then(ok(killAt(s, a.to)), (st) => relocate(st, a.from, a.to));
-    },
-  },
-
-  /** Ends the setup. Only valid once, and only when both armies have their king on the board. */
-  gameStart: {
-    label: "Game start",
-    run: (s) => {
-      const kings = new Set(
-        [...s.board.pieces.values()].filter((p) => p.role === "king").map((p) => p.owner)
-      );
-      if (s.meta.started || kings.size < 2) return null;
-      return ok({ ...s, meta: { ...s.meta, started: true } });
-    },
-  },
-  /** Ends the game. Written by `step` right after a winner is set; valid once. */
-  gameEnd: {
-    label: "Game end",
-    run: (s, a) => {
-      if (s.meta.ended || s.meta.winner !== a.winner) return null;
-      return ok({ ...s, meta: { ...s.meta, ended: true } });
-    },
-  },
-};
-
-// --- Legal targets ---
-
-function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFilter): boolean {
-  const occupant = pieceAt(state.board, to);
+function matchesFilter(board: Board, to: Hex, piece: BoardPiece, filter: TargetFilter): boolean {
+  const occupant = pieceAt(board, to);
   switch (filter) {
     case "enemy-piece":
       return !!occupant && occupant.owner !== piece.owner;
@@ -424,16 +322,320 @@ function matchesFilter(state: GameState, to: Hex, piece: Piece, filter: TargetFi
   }
 }
 
-/** Legal targets of one action for the piece on `from`, with the cost it would pay now. */
+function isValidTarget(board: Board, piece: BoardPiece, a: Aimed): boolean {
+  const spec = ACTIONS[a.id];
+  if (equals(a.from, a.to) || !isOnMap(board, a.to)) return false;
+  const maxRange = spec.range ?? 1;
+  if (spec.reach) {
+    if (!bfsReachable(board, a.from, maxRange).some((h) => equals(h, a.to))) return false;
+  } else if (distance(a.from, a.to) > maxRange) {
+    return false;
+  }
+  if (spec.requiresLos && !hasLineOfSight(board, a.from, a.to)) return false;
+  if (spec.target && !matchesFilter(board, a.to, piece, spec.target)) return false;
+  if (spec.accepts && !spec.accepts(board, a.from, a.to)) return false;
+  return true;
+}
+
+/** Wraps an aimed action with ownership, turn, mana, exhaustion, and target validation. */
+function paid(body: (b: Board, a: Aimed) => Outcome | null) {
+  return (board: Board, by: ActorId, a: Aimed): Outcome | null => {
+    if (board.phase !== "playing" || by !== board.actorTurn) return null;
+    const actor = board.actors[by];
+    const piece = pieceAt(board, a.from);
+    if (!actor || !piece || piece.owner !== by) return null;
+    if (!PIECE_DEFS[piece.type as keyof typeof PIECE_DEFS]?.actions.includes(a.id)) return null;
+    const cost = exhaustCost(ACTIONS[a.id].cost ?? 0, piece.exhausted);
+    if (actor.mana < cost) return null;
+    if (!isValidTarget(board, piece, a)) return null;
+
+    const out = body(board, a);
+    if (!out) return null;
+
+    const updatedActor: Actor = { ...actor, mana: actor.mana - cost };
+    let nextBoard = putActor(out.board, updatedActor);
+    const casterAfter = nextBoard.pieces[piece.id];
+    if (casterAfter) {
+      nextBoard = putPiece(nextBoard, { ...casterAfter, exhausted: casterAfter.exhausted + 1 });
+    }
+    return { ...out, board: nextBoard };
+  };
+}
+
+const killTarget = paid((board, a) => (pieceAt(board, a.to) ? killAt(board, a.to) : null));
+
+const pullHex = (board: Board, from: Hex, to: Hex): Hex | null => {
+  const h = hexToward(to, from);
+  if (!h || !isPassable(board, h) || pieceAt(board, h)) return null;
+  return h;
+};
+
+export const ACTIONS: { [K in ActionId]: ActionSpec<K> } = {
+  walk: {
+    label: "Walk",
+    cost: 1,
+    range: 1,
+    requiresLos: false,
+    overlay: "walk",
+    target: "empty-hex",
+    reach: true,
+    run: paid((board, a) => relocate(board, a.from, a.to)),
+  },
+  melee: {
+    label: "Melee",
+    cost: 1,
+    range: 1,
+    requiresLos: false,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: killTarget,
+  },
+  shoot: {
+    label: "Shoot",
+    cost: 2,
+    range: 2,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: killTarget,
+  },
+  pull: {
+    label: "Pull",
+    cost: 2,
+    range: 3,
+    requiresLos: true,
+    overlay: "support",
+    target: "any-piece",
+    accepts: (board, from, to) => pullHex(board, from, to) !== null,
+    run: paid((board, a) => {
+      const dest = pieceAt(board, a.to) ? pullHex(board, a.from, a.to) : null;
+      return dest ? relocate(board, a.to, dest) : null;
+    }),
+  },
+  fly: {
+    label: "Fly",
+    cost: 1,
+    range: 2,
+    requiresLos: false,
+    overlay: "walk",
+    target: "empty-hex",
+    accepts: (board, _from, to) => isPassable(board, to),
+    run: paid((board, a) => (distance(a.from, a.to) <= 2 ? relocate(board, a.from, a.to) : null)),
+  },
+  strike: {
+    label: "Strike",
+    cost: 3,
+    range: 3,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    run: paid((board, a) =>
+      pieceAt(board, a.to) ? then(killAt(board, a.to), (b) => relocate(b, a.from, a.to)) : null
+    ),
+  },
+  scare: {
+    label: "Scare",
+    cost: 2,
+    range: 2,
+    requiresLos: true,
+    overlay: "attack",
+    target: "enemy-piece",
+    accepts: (_board, from, to) => straightDirection(from, to) !== null,
+    run: paid((board, a) => {
+      const dir = straightDirection(a.from, a.to);
+      if (!pieceAt(board, a.to) || !dir) return null;
+      const dest = add(a.to, dir);
+      if (!isPassable(board, dest)) return killAt(board, a.to);
+      if (pieceAt(board, dest)) {
+        const first = killAt(board, a.to);
+        const second = killAt(first.board, dest);
+        return { board: second.board, follow: mergeFollow(first.follow, second.follow) };
+      }
+      return relocate(board, a.to, dest);
+    }),
+  },
+  swap: {
+    label: "Swap",
+    cost: 3,
+    range: 3,
+    requiresLos: true,
+    overlay: "support",
+    target: "any-piece",
+    run: paid((board, a) =>
+      a.to2 && swapPartners(board, a.from, a.to).some((h) => equals(h, a.to2!))
+        ? swapPieces(board, a.to, a.to2)
+        : null
+    ),
+  },
+
+  endTurn: {
+    label: "End turn",
+    run: (board, by, _a, ctx) => {
+      if (board.phase !== "playing" || by !== board.actorTurn) return null;
+      return advanceTurn(board, ctx);
+    },
+  },
+
+  resign: {
+    label: "Resign",
+    run: (board, by) => {
+      if (board.phase !== "playing" || !isPlayerActor(by)) return null;
+      return ok(board, gameEnd(opponentOf(by), "resign"));
+    },
+  },
+
+  timeout: {
+    label: "Timeout",
+    run: (board, by, a, ctx) => {
+      if (by !== GAME_ACTOR || board.phase !== "playing" || a.actor !== board.actorTurn) {
+        return null;
+      }
+      if (ctx.config.onTimeout === "forfeit") {
+        return ok(board, gameEnd(opponentOf(a.actor), "timeout"));
+      }
+      return advanceTurn(board, ctx);
+    },
+  },
+
+  cellSpawn: {
+    label: "Cell spawn",
+    run: (board, by, a) => {
+      if (by !== GAME_ACTOR || board.phase !== "setup") return null;
+      const k = key(a.cell.hex);
+      if (k in board.hexes) return null;
+      return ok({ ...board, hexes: { ...board.hexes, [k]: a.cell } });
+    },
+  },
+
+  pieceSpawn: {
+    label: "Piece spawn",
+    run: (board, by, a) => {
+      if (by !== GAME_ACTOR) return null;
+      if (a.piece.id in board.pieces) return null;
+      if (a.piece.type === "mana") {
+        if (board.phase === "ended") return null;
+        if (hasManaPickup(board)) return null;
+        if (!isSpawnable(board, a.piece.hex) || pieceAt(board, a.piece.hex)) return null;
+        let next = putPiece(board, a.piece);
+        const sysActor = next.actors[GAME_ACTOR];
+        if (sysActor?.spawner) {
+          next = putActor(next, {
+            ...sysActor,
+            spawner: { ...sysActor.spawner, drought: 0 },
+          });
+        }
+        return ok(next);
+      }
+      if (!isPassable(board, a.piece.hex) || pieceAt(board, a.piece.hex)) return null;
+      return ok(putPiece(board, a.piece));
+    },
+  },
+
+  jump: {
+    label: "Jump",
+    run: (board, by, a) => {
+      if (by !== GAME_ACTOR || board.phase !== "playing") return null;
+      const piece = board.pieces[a.pieceId];
+      if (!piece || !equals(piece.hex, a.from)) return null;
+      const kill = killAt(board, a.to);
+      return then(kill, (b) => relocate(b, a.from, a.to));
+    },
+  },
+
+  manaCollect: {
+    label: "Mana collect",
+    run: (board, by, a, ctx) => {
+      if (by !== GAME_ACTOR || board.phase !== "playing") return null;
+      const mana = board.pieces[a.pieceId];
+      const collector = board.actors[a.actor];
+      if (!mana || mana.type !== "mana" || !collector) return null;
+      let next = delPiece(board, mana.id);
+      const nextMana = Math.min(actorManaCap(collector, ctx.config), collector.mana + PICKUP_MANA);
+      next = putActor(next, { ...collector, mana: nextMana });
+      const sysActor = next.actors[GAME_ACTOR];
+      if (sysActor) {
+        next = putActor(next, {
+          ...sysActor,
+          spawner: { cooldown: PICKUP_COOLDOWN, drought: 0 },
+        });
+      }
+      return ok(next);
+    },
+  },
+
+  gameStart: {
+    label: "Game start",
+    run: (board, by, _a, ctx) => {
+      if (by !== GAME_ACTOR || board.phase !== "setup") return null;
+      const kings = new Set(
+        Object.values(board.pieces)
+          .filter((p) => p.type === "king")
+          .map((p) => p.owner)
+      );
+      if (kings.size < PLAYER_ACTORS.length) return null;
+      const actors: Record<ActorId, Actor> = {
+        ...board.actors,
+        [GAME_ACTOR]: {
+          id: GAME_ACTOR,
+          mana: 0,
+          turns: 0,
+          spawner: { cooldown: PICKUP_COOLDOWN, drought: 0 },
+        },
+        [PLAYER_ACTORS[0]]: {
+          id: PLAYER_ACTORS[0],
+          mana: ctx.config.startMana,
+          turns: 1,
+        },
+        [PLAYER_ACTORS[1]]: {
+          id: PLAYER_ACTORS[1],
+          mana: ctx.config.startMana,
+          turns: 0,
+        },
+      };
+      return ok({
+        ...board,
+        phase: "playing",
+        phaseComment: null,
+        winner: null,
+        actors,
+        actorTurn: PLAYER_ACTORS[0],
+        turnDeadline: ctx.config.turnMs !== null ? ctx.now + ctx.config.turnMs : null,
+      });
+    },
+  },
+
+  gameEnd: {
+    label: "Game end",
+    run: (board, by, a) => {
+      if (by !== GAME_ACTOR || board.phase !== "playing") return null;
+      return ok({
+        ...board,
+        phase: "ended",
+        phaseComment: a.comment,
+        winner: a.winner,
+        actorTurn: null,
+        turnDeadline: null,
+      });
+    },
+  },
+};
+
+// --- Legal targets ---
+
 export function targetsOf(
-  state: GameState,
+  board: Board,
   from: Hex,
-  piece: Piece,
-  id: Aimed["id"]
+  piece: BoardPiece,
+  id: AimedId,
+  _config: GameConfig
 ): LegalAction[] {
+  if (board.phase !== "playing" || board.actorTurn !== piece.owner) return [];
+  const actor = board.actors[piece.owner];
+  if (!actor) return [];
   const spec = ACTIONS[id];
-  const cost = exhaustCost(spec.cost ?? 0, exhaustCount(state, piece.id));
-  if (cost > state.meta.mana[state.meta.currentPlayer]) return [];
+  const cost = exhaustCost(spec.cost ?? 0, piece.exhausted);
+  if (cost > actor.mana) return [];
+
   const legal = (to: Hex): LegalAction => ({
     from,
     to,
@@ -442,38 +644,36 @@ export function targetsOf(
     overlay: spec.overlay ?? "attack",
   });
 
-  const range = spec.range ?? 1;
-  if (spec.reach) return bfsReachable(state, from, range).map(legal);
+  const maxRange = spec.range ?? 1;
+  if (spec.reach) return bfsReachable(board, from, maxRange).map(legal);
 
-  const candidates = range === 1 ? neighbors(from) : hexRange(from, range);
+  const candidates = maxRange === 1 ? neighbors(from) : hexRange(from, maxRange);
   const targets = candidates
-    .filter((to) => !equals(to, from) && isOnBoard(to))
-    .filter((to) => !spec.requiresLos || hasLineOfSight(state, from, to))
-    .filter((to) => !spec.target || matchesFilter(state, to, piece, spec.target))
-    .filter((to) => !spec.accepts || spec.accepts(state, from, to));
-  // Swap exchanges two pieces, so it is only offered when two are in range.
+    .filter((to) => !equals(to, from) && isOnMap(board, to))
+    .filter((to) => !spec.requiresLos || hasLineOfSight(board, from, to))
+    .filter((to) => !spec.target || matchesFilter(board, to, piece, spec.target))
+    .filter((to) => !spec.accepts || spec.accepts(board, from, to));
   if (id === "swap" && targets.length < 2) return [];
   return targets.map(legal);
 }
 
 /** The second pieces a Swap from `from` on `first` may exchange: in range 3 and in sight. */
-export function swapPartners(state: GameState, from: Hex, first: Hex): Hex[] {
+export function swapPartners(board: Board, from: Hex, first: Hex): Hex[] {
   const spec = ACTIONS.swap;
-  const caster = pieceAt(state.board, from);
+  const caster = pieceAt(board, from);
   if (!caster) return [];
   return hexRange(from, spec.range ?? 1).filter(
     (h) =>
       !equals(h, from) &&
       !equals(h, first) &&
-      isOnBoard(h) &&
-      hasLineOfSight(state, from, h) &&
-      matchesFilter(state, h, caster, "any-piece")
+      isOnMap(board, h) &&
+      hasLineOfSight(board, from, h) &&
+      matchesFilter(board, h, caster, "any-piece")
   );
 }
 
 // --- Helpers ---
 
-/** The neighbor of `from` that is closest to `toward` (exact for straight lines). */
 export function hexToward(from: Hex, toward: Hex): Hex | null {
   if (distance(from, toward) === 0) return null;
   let best = add(from, DIRECTIONS[0]);
@@ -489,7 +689,6 @@ export function hexToward(from: Hex, toward: Hex): Hex | null {
   return best;
 }
 
-/** The unit direction from `from` to `to` if they lie on one of the 6 hex axes, else null. */
 export function straightDirection(from: Hex, to: Hex): Hex | null {
   const d = distance(from, to);
   if (d === 0) return null;

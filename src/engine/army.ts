@@ -1,7 +1,8 @@
 import { hex } from "./hex";
 import type { Hex } from "./hex";
+import type { ActorId, BoardPiece } from "./model";
 import { HERO_TYPES, MINION_TYPES, PIECE_DEFS } from "./pieces";
-import type { HeroType, KingType, MinionType, Piece, PieceType, PlayerId } from "./pieces";
+import type { HeroType, KingType, MinionType, PieceType } from "./pieces";
 import { UNIT_BUDGET } from "./rules";
 
 /** One player's piece group: the king, up to one of each hero, and minions filling the budget. */
@@ -42,21 +43,27 @@ function validArmies(): (HeroType | MinionType)[][] {
 
 let cachedArmies: (HeroType | MinionType)[][] | null = null;
 
-/** A random valid army. The only randomness of setup; the result is written to the log. */
-export function randomArmy(): Army {
+/** A random valid army using the provided RNG. */
+export function randomArmy(rng: () => number): Army {
   cachedArmies ??= validArmies();
-  const units = cachedArmies[Math.floor(Math.random() * cachedArmies.length)];
-  return { king: "king", units: [...units] };
+  const idx = Math.min(cachedArmies.length - 1, Math.floor(rng() * cachedArmies.length));
+  return { king: "king", units: [...cachedArmies[idx]] };
 }
 
-export function makePiece(type: PieceType, owner: PlayerId, index: number): Piece {
-  return { id: `${owner}-${type}-${index}`, type, role: PIECE_DEFS[type].role, owner };
+export function makeBoardPiece(type: PieceType, owner: ActorId, index: number, h: Hex): BoardPiece {
+  return {
+    id: `${owner}-${type}-${index}`,
+    type,
+    owner,
+    hex: h,
+    exhausted: 0,
+  };
 }
 
 // Starting hexes: king + up to 7 units per player in a symmetric fan. Never on a stone.
-export const START_HEXES: [Hex[], Hex[]] = [
-  [hex(0, 3), hex(-1, 3), hex(1, 2), hex(-2, 3), hex(2, 1), hex(-3, 4), hex(3, 1), hex(-3, 3)],
-  [
+export const START_HEXES: Record<ActorId, Hex[]> = {
+  "1": [hex(0, 3), hex(-1, 3), hex(1, 2), hex(-2, 3), hex(2, 1), hex(-3, 4), hex(3, 1), hex(-3, 3)],
+  "2": [
     hex(0, -3),
     hex(1, -3),
     hex(-1, -2),
@@ -66,4 +73,4 @@ export const START_HEXES: [Hex[], Hex[]] = [
     hex(-3, -1),
     hex(3, -3),
   ],
-];
+};

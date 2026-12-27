@@ -21,10 +21,10 @@ export type HexKey = string;
 /**
  * Who acts on the BOARD. Actors live on the BOARD; USERs live on the GAME, which maps each
  * player actor to a user, so a side can change hands (another user, an AI) mid-game.
- * `SYSTEM_ACTOR` is the game itself: setup, follow-ups (`jump`, `manaCollect`), the clock.
+ * `GAME_ACTOR` is the game itself: setup, follow-ups (`jump`, `manaCollect`), the clock.
  */
 export type ActorId = string;
-export const SYSTEM_ACTOR: ActorId = "0";
+export const GAME_ACTOR: ActorId = "0";
 /** The two sides, in turn order. */
 export const PLAYER_ACTORS: readonly ActorId[] = ["1", "2"];
 
@@ -66,7 +66,7 @@ export interface Cell {
 
 // --- PIECEs ---
 
-/** Army pieces plus the mana pickup, which is a piece owned by `SYSTEM_ACTOR`. */
+/** Army pieces plus the mana pickup, which is a piece owned by `GAME_ACTOR`. */
 export type BoardPieceType = PieceType | "mana";
 
 export interface BoardPiece {
@@ -141,7 +141,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   startMana: 1,
   maxMana: 6,
   turnMs: 24 * 3600 * 1000,
-  onTimeout: "forfeit",
+  onTimeout: "endTurn",
 };
 
 // --- LOG ---

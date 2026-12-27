@@ -1,19 +1,25 @@
 import {
   ACTIONS,
-  createInitialState,
+  DEFAULT_CONFIG,
+  EMPTY_BOARD,
+  GRACE_MS,
+  MAX_MANA,
+  PLAYER_ACTORS,
+  TURN_TIME_MS,
+  actorManaCap,
   endTurn,
   exhaustCost,
   hasAnyLegalAction,
-  GRACE_MS,
-  MAX_MANA,
-  TURN_TIME_MS,
+  pieceAt,
 } from "../engine/game";
-import type { PlayerAction } from "../engine/game";
-import type { GameState } from "../engine/state";
-import { PIECE_DEFS, OverlayKind } from "../engine/pieces";
+import type { ActorId, Board, GameConfig, LogAction } from "../engine/model";
+import { PIECE_DEFS } from "../engine/pieces";
+import type { OverlayKind } from "../engine/pieces";
 import { renderBoard, resetBoardCache } from "./board";
-import { attachInput, createInputState, previewAction, InputState } from "./input";
-import { pickAction, Difficulty } from "../ai/greedy";
+import { attachInput, createInputState, previewAction } from "./input";
+import type { InputState } from "./input";
+import { pickAction } from "../ai/greedy";
+import type { Difficulty } from "../ai/greedy";
 import {
   playWalk,
   playAttack,
@@ -24,7 +30,7 @@ import {
   playSpawn,
 } from "./sound";
 import { PLAYER_LABEL, PLAYER_COLOR, describeEndTurn, describeFrame } from "./describe";
-import { framesFor, framesPending } from "./playback";
+import { framesFor, framesSetup } from "./playback";
 import type { Frame } from "./playback";
 import type { LogLine } from "./describe";
 import { registerServiceWorker } from "./pwa";
@@ -36,18 +42,26 @@ const LOG_STRIP_LINES = 5;
 const STEP_MS = 320;
 const LAST_STEP_MS = 220;
 
-// Per-player AI flags and difficulty
-const aiEnabled: [boolean, boolean] = [false, true];
-const aiDifficulty: [Difficulty, Difficulty] = ["medium", "medium"];
+const config: GameConfig = { ...DEFAULT_CONFIG, turnMs: TURN_TIME_MS, onTimeout: "endTurn" };
 
-/** The authoritative state: always the result of every command so far, already resolved. */
-let gameState: GameState = createInitialState();
-/** What is on screen. Trails `gameState` while a chain of Actions is animating. */
-let shown: GameState = gameState;
+// Per-player AI flags and difficulty
+const aiEnabled: Record<ActorId, boolean> = {
+  [PLAYER_ACTORS[0]]: false,
+  [PLAYER_ACTORS[1]]: true,
+};
+const aiDifficulty: Record<ActorId, Difficulty> = {
+  [PLAYER_ACTORS[0]]: "medium",
+  [PLAYER_ACTORS[1]]: "medium",
+};
+
+/** The authoritative board: always the result of every command so far. */
+let gameBoard: Board = EMPTY_BOARD;
+/** What is on screen. Trails `gameBoard` while a chain of entries is animating. */
+let shown: Board = gameBoard;
 /** The setup spawns the pieces one by one; play starts only after the last one. */
 function playSetup() {
-  const { state, frames } = framesPending(gameState);
-  gameState = state;
+  const { board, frames } = framesSetup(config);
+  gameBoard = board;
   playFrames(frames, afterPlayback);
 }
 let inputState: InputState = createInputState();
@@ -120,17 +134,17 @@ function scheduleAIStep() {
   if (aiThinkTimer) return;
   aiThinkTimer = setTimeout(() => {
     aiThinkTimer = null;
-    const p = gameState.meta.currentPlayer;
-    if (!aiEnabled[p] || gameState.meta.winner !== null || playing) return;
+    const p = gameBoard.actorTurn;
+    if (!p || !aiEnabled[p] || gameBoard.winner !== null || playing) return;
 
-    runAction(pickAction(gameState, p, aiDifficulty[p]), createInputState());
+    runAction(pickAction(gameBoard, config, p, aiDifficulty[p]), createInputState());
   }, 450);
 }
 
 function doEndTurn() {
-  if (playing || gameState.meta.winner !== null) return;
+  if (playing || gameBoard.winner !== null || !gameBoard.actorTurn) return;
   clearAutoEndTimer();
-  runAction(endTurn(gameState.meta.currentPlayer), createInputState());
+  runAction(endTurn(), createInputState());
 }
 
 function disarmOnAction() {
@@ -138,7 +152,7 @@ function disarmOnAction() {
 }
 
 function getGame() {
-  return gameState;
+  return gameBoard;
 }
 
 function getInput() {
@@ -152,23 +166,23 @@ function getInput() {
  * the new state is authoritative immediately, and the UI then plays back the Actions the
  * log gained (animation, sound, log line), derived with `framesSince`.
  */
-function runAction(action: PlayerAction, newInput: InputState) {
-  if (playing) return;
-  const before = gameState;
-  const { state, frames, accepted } = framesFor(before, action);
+function runAction(action: LogAction, newInput: InputState) {
+  if (playing || !gameBoard.actorTurn) return;
+  const before = gameBoard;
+  const actor = gameBoard.actorTurn;
+  const { board, frames, accepted } = framesFor(before, actor, action, config);
 
   inputState = newInput;
-  // A rejected input is logged by the engine but changes nothing on screen
-  gameState = state;
+  gameBoard = board;
   if (!accepted) {
     render();
     return;
   }
   disarmOnAction();
-  if (state.meta.turn !== before.meta.turn) resetTurnClock();
+  if (board.actorTurn !== before.actorTurn) resetTurnClock();
 
   if (action.id === "endTurn") {
-    appendLog(describeEndTurn(action.player));
+    appendLog(describeEndTurn(actor));
     playEndTurn();
   }
 
@@ -177,7 +191,7 @@ function runAction(action: PlayerAction, newInput: InputState) {
 
 function playFrames(frames: Frame[], done: () => void) {
   if (frames.length === 0) {
-    shown = gameState;
+    shown = gameBoard;
     render();
     done();
     return;
@@ -188,10 +202,8 @@ function playFrames(frames: Frame[], done: () => void) {
   const tick = () => {
     const frame = frames[i++];
     const last = i >= frames.length;
-    // The result (winner) is only revealed together with the last Action
-    const meta = frame.state.meta;
-    shown = { ...gameState, board: frame.board, meta };
-    renderBoard(svg, shown, inputState, frame);
+    shown = frame.board;
+    renderBoard(svg, shown, inputState, frame, config);
     renderStrips();
     onFramePlayed(frame);
 
@@ -200,7 +212,7 @@ function playFrames(frames: Frame[], done: () => void) {
         playbackTimer = null;
         if (!last) return tick();
         playing = false;
-        shown = gameState;
+        shown = gameBoard;
         render();
         done();
       },
@@ -215,7 +227,7 @@ function onFramePlayed(frame: Frame) {
   const line = describeFrame(frame);
   if (line) appendLog(line);
 
-  switch (frame.action.id) {
+  switch (frame.entry.action.id) {
     case "walk":
     case "fly":
     case "jump":
@@ -232,7 +244,6 @@ function onFramePlayed(frame: Frame) {
       playSupport();
       break;
     case "pieceSpawn":
-    case "manaSpawn":
       playSpawn();
       break;
     case "manaCollect":
@@ -254,12 +265,13 @@ function cancelPlayback() {
 
 /** What happens once the board has caught up with the state: clocks, AI, auto end turn. */
 function afterPlayback() {
-  if (gameState.meta.winner !== null) {
+  if (gameBoard.winner !== null || !gameBoard.actorTurn) {
     stopTurnClock();
     clearAutoEndTimer();
     return;
   }
-  if (aiEnabled[gameState.meta.currentPlayer]) {
+  const p = gameBoard.actorTurn;
+  if (aiEnabled[p]) {
     stopTurnClock();
     clearAutoEndTimer();
     scheduleAIStep();
@@ -267,8 +279,8 @@ function afterPlayback() {
   }
   clearAutoEndTimer();
   if (!clockRunning) startTurnClock();
-  const p = gameState.meta.currentPlayer;
-  if (gameState.meta.mana[p] === 0 || !hasAnyLegalAction(gameState)) {
+  const mana = gameBoard.actors[p]?.mana ?? 0;
+  if (mana === 0 || !hasAnyLegalAction(gameBoard, config)) {
     startNoActionsAutoEnd();
   }
 }
@@ -282,16 +294,11 @@ function onInput(newInput: InputState) {
 // --- Mana strips ---
 
 function cheapestCostForHex(h: { q: number; r: number }): number | null {
-  const p = gameState.meta.currentPlayer;
-  const piece = gameState.board.pieces.get(`${h.q},${h.r}`);
-  if (!piece || piece.owner !== p) return null;
-  let exhausted = 0;
-  const prefix = piece.id + ":";
-  for (const [k, v] of gameState.meta.exhaustion) {
-    if (k.startsWith(prefix)) exhausted += v;
-  }
+  const p = gameBoard.actorTurn;
+  const piece = pieceAt(gameBoard, h);
+  if (!p || !piece || piece.owner !== p || piece.type === "mana") return null;
   const def = PIECE_DEFS[piece.type];
-  return Math.min(...def.actions.map((id) => exhaustCost(ACTIONS[id].cost ?? 0, exhausted)));
+  return Math.min(...def.actions.map((id) => exhaustCost(ACTIONS[id].cost ?? 0, piece.exhausted)));
 }
 
 interface PendingCost {
@@ -320,23 +327,34 @@ function pendingCost(): PendingCost | null {
 
 function renderStrips() {
   const pending = pendingCost();
-  renderManaStrip(strip1, 1, shown, pending);
-  renderManaStrip(strip0, 0, shown, pending);
-  const active = gameState.meta.currentPlayer;
-  updateClock(clockBtn0, 0, active, active === 0 ? turnTimeMs : TURN_TIME_MS);
-  updateClock(clockBtn1, 1, active, active === 1 ? turnTimeMs : TURN_TIME_MS);
+  renderManaStrip(strip1, PLAYER_ACTORS[1], shown, pending);
+  renderManaStrip(strip0, PLAYER_ACTORS[0], shown, pending);
+  const active = gameBoard.actorTurn;
+  updateClock(
+    clockBtn0,
+    PLAYER_ACTORS[0],
+    active,
+    active === PLAYER_ACTORS[0] ? turnTimeMs : TURN_TIME_MS
+  );
+  updateClock(
+    clockBtn1,
+    PLAYER_ACTORS[1],
+    active,
+    active === PLAYER_ACTORS[1] ? turnTimeMs : TURN_TIME_MS
+  );
 }
 
 function renderManaStrip(
   el: HTMLElement,
-  player: 0 | 1,
-  state: GameState,
+  player: ActorId,
+  board: Board,
   pending: PendingCost | null
 ) {
-  const mana = state.meta.mana[player];
-  const maxMana = state.meta.maxMana[player];
+  const actor = board.actors[player];
+  const mana = actor?.mana ?? 0;
+  const maxMana = actor ? actorManaCap(actor, config) : config.startMana;
   const color = PLAYER_COLOR[player];
-  const isActive = state.meta.currentPlayer === player && state.meta.winner === null;
+  const isActive = board.actorTurn === player && board.winner === null;
   const cost = isActive && pending ? pending.cost : null;
   const overlayClass = isActive && pending?.overlay ? ` pip-${pending.overlay}` : "";
 
@@ -440,7 +458,7 @@ function makeClockSVG(): { svg: SVGSVGElement; arc: SVGCircleElement; label: SVG
   return { svg: svgEl, arc, label };
 }
 
-function makeClockBtn(player: 0 | 1): {
+function makeClockBtn(player: ActorId): {
   btn: HTMLButtonElement;
   arc: SVGCircleElement;
   label: SVGTextElement;
@@ -453,7 +471,7 @@ function makeClockBtn(player: 0 | 1): {
   btn.appendChild(svgEl);
 
   btn.addEventListener("click", () => {
-    if (gameState.meta.currentPlayer !== player || gameState.meta.winner !== null) return;
+    if (gameBoard.actorTurn !== player || gameBoard.winner !== null) return;
     armOrFireEndTurn();
   });
 
@@ -469,11 +487,11 @@ function formatTime(ms: number): string {
 
 function updateClock(
   ctx: { btn: HTMLButtonElement; arc: SVGCircleElement; label: SVGTextElement },
-  player: 0 | 1,
-  activePlayer: 0 | 1,
+  player: ActorId,
+  activePlayer: ActorId | null,
   timeMs: number
 ) {
-  const isActive = player === activePlayer && gameState.meta.winner === null;
+  const isActive = player === activePlayer && gameBoard.winner === null;
   ctx.btn.disabled = !isActive;
 
   const fraction = timeMs / TURN_TIME_MS;
@@ -502,13 +520,13 @@ function updateClock(
   ctx.label.setAttribute("font-size", "9");
 }
 
-function makeManaStrip(player: 0 | 1): {
+function makeManaStrip(player: ActorId): {
   strip: HTMLElement;
   clockCtx: { btn: HTMLButtonElement; arc: SVGCircleElement; label: SVGTextElement };
 } {
   const strip = document.createElement("div");
   strip.className = "mana-strip";
-  strip.dataset["player"] = String(player);
+  strip.dataset["player"] = player;
 
   const top = document.createElement("div");
   top.className = "mana-strip-top";
@@ -547,12 +565,12 @@ function makeManaStrip(player: 0 | 1): {
   return { strip, clockCtx };
 }
 
-// Player 1 bar — top
-const { strip: strip1, clockCtx: clockBtn1 } = makeManaStrip(1);
+// Player 2 bar — top
+const { strip: strip1, clockCtx: clockBtn1 } = makeManaStrip(PLAYER_ACTORS[1]);
 uiOverlay.appendChild(strip1);
 
-// Player 0 bar — bottom
-const { strip: strip0, clockCtx: clockBtn0 } = makeManaStrip(0);
+// Player 1 bar — bottom
+const { strip: strip0, clockCtx: clockBtn0 } = makeManaStrip(PLAYER_ACTORS[0]);
 uiOverlay.appendChild(strip0);
 
 // Clicking either player name opens the menu
@@ -589,7 +607,9 @@ function resetEndTurnArmed() {
 }
 
 function armOrFireEndTurn() {
-  if (gameState.meta.mana[gameState.meta.currentPlayer] === 0 || endTurnArmed) {
+  const active = gameBoard.actorTurn;
+  const mana = active ? (gameBoard.actors[active]?.mana ?? 0) : 0;
+  if (mana === 0 || endTurnArmed) {
     resetEndTurnArmed();
     doEndTurn();
   } else {
@@ -663,7 +683,7 @@ const restartBtn = document.createElement("button");
 restartBtn.textContent = "↺ New Game";
 restartBtn.className = "btn-new-game";
 restartBtn.addEventListener("click", () => {
-  if (gameState.meta.winner === null && !restartArmed) {
+  if (gameBoard.winner === null && !restartArmed) {
     restartArmed = true;
     restartBtn.textContent = "↺ Sure?";
     restartBtn.style.opacity = "1";
@@ -681,8 +701,8 @@ restartBtn.addEventListener("click", () => {
   clearLog();
   svg.innerHTML = "";
   settingsOverlay.classList.remove("open");
-  gameState = createInitialState();
-  shown = gameState;
+  gameBoard = EMPTY_BOARD;
+  shown = gameBoard;
   inputState = createInputState();
   render();
   playSetup();
@@ -695,7 +715,9 @@ menuEndTurnBtn.className = "btn-end-turn";
 menuEndTurnBtn.style.cssText = "width:100%; position:relative; overflow:hidden;";
 menuEndTurnBtn.innerHTML = `<span>⏭ End Turn</span>`;
 menuEndTurnBtn.addEventListener("click", () => {
-  if (gameState.meta.mana[gameState.meta.currentPlayer] === 0 || endTurnArmed) {
+  const active = gameBoard.actorTurn;
+  const mana = active ? (gameBoard.actors[active]?.mana ?? 0) : 0;
+  if (mana === 0 || endTurnArmed) {
     settingsOverlay.classList.remove("open");
     resetEndTurnArmed();
     doEndTurn();
@@ -718,7 +740,7 @@ function panelSection(text: string): HTMLElement {
 
 settingsPanel.appendChild(panelSection("AI Players"));
 
-function makeAIControls(player: 0 | 1) {
+function makeAIControls(player: ActorId) {
   const color = PLAYER_COLOR[player];
   const wrap = document.createElement("div");
   wrap.style.cssText = "display:flex; flex-direction:column; gap:5px;";
@@ -735,11 +757,7 @@ function makeAIControls(player: 0 | 1) {
   btn.addEventListener("click", () => {
     aiEnabled[player] = !aiEnabled[player];
     refreshBtn();
-    if (
-      aiEnabled[player] &&
-      gameState.meta.currentPlayer === player &&
-      gameState.meta.winner === null
-    ) {
+    if (aiEnabled[player] && gameBoard.actorTurn === player && gameBoard.winner === null) {
       scheduleAIStep();
     }
   });
@@ -776,8 +794,8 @@ function makeAIControls(player: 0 | 1) {
   return wrap;
 }
 
-settingsPanel.appendChild(makeAIControls(0));
-settingsPanel.appendChild(makeAIControls(1));
+settingsPanel.appendChild(makeAIControls(PLAYER_ACTORS[0]));
+settingsPanel.appendChild(makeAIControls(PLAYER_ACTORS[1]));
 
 // GitHub link
 const ghLink = document.createElement("a");
@@ -800,9 +818,9 @@ settingsPanel.appendChild(actionLog);
 function appendLog(line: LogLine) {
   const modifier = line.event
     ? " event"
-    : line.player === 0
+    : line.actor === PLAYER_ACTORS[0]
       ? " kingdom"
-      : line.player === 1
+      : line.actor === PLAYER_ACTORS[1]
         ? " dominion"
         : "";
 
@@ -829,18 +847,24 @@ function clearLog() {
 // --- Render ---
 
 function render() {
-  renderBoard(svg, shown, inputState);
+  renderBoard(svg, shown, inputState, undefined, config);
   renderStrips();
 }
 
 // --- Input + keyboard ---
 
-attachInput(svg, getGame, getInput, {
-  onInput,
-  onAction: runAction,
-  onPieceSelect: disarmOnAction,
-  isLocked: () => playing,
-});
+attachInput(
+  svg,
+  getGame,
+  getInput,
+  {
+    onInput,
+    onAction: runAction,
+    onPieceSelect: disarmOnAction,
+    isLocked: () => playing,
+  },
+  config
+);
 
 document.addEventListener("keydown", (e) => {
   if (e.code === "Escape") {

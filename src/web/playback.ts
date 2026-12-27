@@ -1,58 +1,50 @@
-import { step, submitAction } from "../engine/game";
-import type { Action, PlayerAction } from "../engine/game";
-import type { Board, GameState } from "../engine/state";
+import { DEFAULT_CONFIG, EMPTY_BOARD, setup, write, writeAll } from "../engine/game";
+import type { Board, GameConfig, LogAction, LogEntry } from "../engine/model";
+import type { ActorId } from "../engine/model";
 
-/** One visible change to play back: a processed Action, the board around it and the state after it. */
+/** One visible change to play back: a processed `LogEntry` and the boards around it. */
 export interface Frame {
-  action: Action;
+  entry: LogEntry;
   before: Board;
   board: Board;
-  state: GameState;
 }
 
 /**
- * Plays `input` through the engine one log entry at a time and collects a frame per Action
- * that changed the board, plus `gameEnd`. Skipped Actions and board-neutral ones (end turn) get no frame.
- * The engine keeps no history, so this is the only way to see the steps in between.
+ * Runs a player action through the engine and returns a frame per emitted `LogEntry`.
  */
 export function framesFor(
-  prev: GameState,
-  input: PlayerAction
-): { state: GameState; frames: Frame[]; accepted: boolean } {
+  prev: Board,
+  by: ActorId,
+  action: LogAction,
+  config: GameConfig = DEFAULT_CONFIG
+): { board: Board; frames: Frame[]; accepted: boolean } {
+  const res = write(prev, { by, action }, { config, now: Date.now(), rng: Math.random });
+  if (!res) return { board: prev, frames: [], accepted: false };
+
   const frames: Frame[] = [];
-  const submitted = submitAction(prev, input);
-  if (!submitted) return { state: prev, frames, accepted: false };
-  let state = submitted.state;
-  let board = prev.board;
-  // The input is logged even when rejected, but a skipped one changes and animates nothing
-  if (submitted.skipped) return { state, frames, accepted: false };
-  const first = submitted.action;
-  if (state.board !== board)
-    frames.push({ action: first, before: board, board: state.board, state });
-  board = state.board;
-  for (let r = step(state); r; r = step(state)) {
-    state = r.state;
-    if (r.skipped || (state.board === board && r.action.id !== "gameEnd")) continue;
-    frames.push({ action: r.action, before: board, board: state.board, state });
-    board = state.board;
+  let cursor = prev;
+  for (const entry of res.entries) {
+    const next = applyDiffPreview(cursor, entry);
+    frames.push({ entry, before: cursor, board: next });
+    cursor = next;
   }
-  return { state, frames, accepted: true };
+  return { board: res.board, frames, accepted: true };
 }
 
-/** Frames for the Actions already written to the log but not yet processed (the army setup). */
-export function framesPending(prev: GameState): { state: GameState; frames: Frame[] } {
+export function framesSetup(config: GameConfig = DEFAULT_CONFIG): {
+  board: Board;
+  frames: Frame[];
+} {
+  const ctx = { config, now: Date.now(), rng: Math.random };
+  const res = writeAll(EMPTY_BOARD, setup(ctx), ctx);
   const frames: Frame[] = [];
-  let state = prev;
-  let board = prev.board;
-  for (let r = step(state); r; r = step(state)) {
-    state = r.state;
-    if (
-      r.skipped ||
-      (state.board === board && r.action.id !== "gameStart" && r.action.id !== "gameEnd")
-    )
-      continue;
-    frames.push({ action: r.action, before: board, board: state.board, state });
-    board = state.board;
+  let cursor = EMPTY_BOARD;
+  for (const entry of res.entries) {
+    const next = applyDiffPreview(cursor, entry);
+    frames.push({ entry, before: cursor, board: next });
+    cursor = next;
   }
-  return { state, frames };
+  return { board: res.board, frames };
 }
+
+import { applyEntry as applyDiffPreview } from "../engine/fold";

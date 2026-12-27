@@ -1,9 +1,8 @@
 import { distance } from "../engine/hex";
 import type { Hex } from "../engine/hex";
-import type { PlayerId } from "../engine/pieces";
-import type { GameState } from "../engine/state";
-import { getLegalActions, applyAction, act, endTurn, CROWN } from "../engine/game";
-import type { LegalAction, PlayerAction } from "../engine/game";
+import { CROWN, PLAYER_ACTORS, act, endTurn, getLegalActions, write } from "../engine/game";
+import type { LegalAction } from "../engine/game";
+import type { ActorId, Board, GameConfig, LogAction } from "../engine/model";
 
 export type Difficulty = "easy" | "medium" | "hard";
 
@@ -32,32 +31,32 @@ const THREAT_REACH: Record<string, number> = {
   ghost: 3,
 };
 
-function findKingHex(state: GameState, owner: PlayerId): Hex | null {
-  for (const [k, piece] of state.board.pieces) {
-    if (piece.role === "king" && piece.owner === owner) {
-      const [q, r] = k.split(",").map(Number);
-      return { q, r };
-    }
+const opponentOf = (actor: ActorId): ActorId =>
+  actor === PLAYER_ACTORS[0] ? PLAYER_ACTORS[1] : PLAYER_ACTORS[0];
+
+const searchCtx = (config: GameConfig) => ({ config, now: 0, rng: () => 0.99 });
+
+function findKingHex(board: Board, owner: ActorId): Hex | null {
+  for (const piece of Object.values(board.pieces)) {
+    if (piece.type === "king" && piece.owner === owner) return piece.hex;
   }
   return null;
 }
 
-function evaluate(state: GameState, aiPlayer: PlayerId): number {
-  if (state.meta.winner === aiPlayer) return WIN_SCORE;
-  if (state.meta.winner !== null) return -WIN_SCORE;
+function evaluate(board: Board, aiPlayer: ActorId): number {
+  if (board.winner === aiPlayer) return WIN_SCORE;
+  if (board.winner !== null) return -WIN_SCORE;
 
   let score = 0;
-  const opponent = (1 - aiPlayer) as PlayerId;
-  const myKingHex = findKingHex(state, aiPlayer);
-  const enemyKingHex = findKingHex(state, opponent);
+  const opponent = opponentOf(aiPlayer);
+  const myKingHex = findKingHex(board, aiPlayer);
+  const enemyKingHex = findKingHex(board, opponent);
 
-  // Crown proximity: reward own king being close to center
   if (myKingHex) {
     const distToCenter = distance(myKingHex, CROWN);
     score += CROWN_PROXIMITY * (4 - distToCenter);
   }
 
-  // Penalize enemy king being close to center
   if (enemyKingHex) {
     const enemyDistToCenter = distance(enemyKingHex, CROWN);
     score -= CROWN_PROXIMITY * (4 - enemyDistToCenter);
@@ -65,55 +64,44 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
 
   let myPieces = 0;
   let enemyPieces = 0;
+  const pieces = Object.values(board.pieces).filter((p) => p.type !== "mana");
 
-  for (const [k, piece] of state.board.pieces) {
-    const [q, r] = k.split(",").map(Number);
-    const h = { q, r };
-
-    if (piece.owner === aiPlayer && piece.role !== "king") {
+  for (const piece of pieces) {
+    if (piece.owner === aiPlayer && piece.type !== "king") {
       myPieces++;
-      // Bonus for being near enemy king (regicide threat)
       if (enemyKingHex) {
-        const dist = distance(h, enemyKingHex);
+        const dist = distance(piece.hex, enemyKingHex);
         if (dist <= 2) score += REGICIDE_THREAT * (3 - dist);
       }
     }
 
-    if (piece.owner === opponent && piece.role !== "king") {
+    if (piece.owner === opponent && piece.type !== "king") {
       enemyPieces++;
-      // Penalize enemy near own king (king safety)
       if (myKingHex) {
-        const dist = distance(h, myKingHex);
+        const dist = distance(piece.hex, myKingHex);
         if (dist <= 2) score -= KING_SAFETY * (3 - dist);
       }
     }
   }
 
-  // Material advantage
   score += PIECE_VALUE * (myPieces - enemyPieces);
 
-  // Without kings there is no Crown or regicide to chase (balance scenarios): close in on the enemy.
   if (!myKingHex && !enemyKingHex) {
-    for (const [k, piece] of state.board.pieces) {
+    for (const piece of pieces) {
       if (piece.owner !== aiPlayer) continue;
-      const [q, r] = k.split(",").map(Number);
       let nearest = Infinity;
-      for (const [ek, other] of state.board.pieces) {
+      for (const other of pieces) {
         if (other.owner === aiPlayer) continue;
-        const [eq, er] = ek.split(",").map(Number);
-        nearest = Math.min(nearest, distance({ q, r }, { q: eq, r: er }));
+        nearest = Math.min(nearest, distance(piece.hex, other.hex));
       }
       if (nearest !== Infinity) score -= APPROACH * nearest;
     }
   }
 
-  // Exposure: pieces within an enemy's reach are in danger, those within ours are targets.
-  for (const [k, piece] of state.board.pieces) {
-    const [q, r] = k.split(",").map(Number);
-    for (const [ek, other] of state.board.pieces) {
+  for (const piece of pieces) {
+    for (const other of pieces) {
       if (other.owner === piece.owner) continue;
-      const [eq, er] = ek.split(",").map(Number);
-      if (distance({ q, r }, { q: eq, r: er }) > (THREAT_REACH[other.type] ?? 2)) continue;
+      if (distance(piece.hex, other.hex) > (THREAT_REACH[other.type] ?? 2)) continue;
       score += piece.owner === aiPlayer ? -EXPOSURE : EXPOSURE;
     }
   }
@@ -121,13 +109,12 @@ function evaluate(state: GameState, aiPlayer: PlayerId): number {
   return score;
 }
 
-function orderedActions(state: GameState): LegalAction[] {
+function orderedActions(board: Board, config: GameConfig): LegalAction[] {
   const actions: LegalAction[] = [];
-  for (const [k] of state.board.pieces) {
-    const [q, r] = k.split(",").map(Number);
-    actions.push(...getLegalActions(state, { q, r }));
+  for (const piece of Object.values(board.pieces)) {
+    if (piece.type === "mana") continue;
+    actions.push(...getLegalActions(board, piece.hex, config));
   }
-  // Sort: attacks first (regicide threats), then walks toward center, then rest
   actions.sort((a, b) => {
     const aScore =
       a.overlay === "attack" ? 0 : a.actionId === "walk" || a.actionId === "fly" ? 1 : 2;
@@ -138,29 +125,34 @@ function orderedActions(state: GameState): LegalAction[] {
   return actions;
 }
 
+function applySafe(board: Board, by: ActorId, action: LogAction, config: GameConfig): Board {
+  return write(board, { by, action }, searchCtx(config))?.board ?? board;
+}
+
 function minimax(
-  state: GameState,
-  aiPlayer: PlayerId,
+  board: Board,
+  config: GameConfig,
+  aiPlayer: ActorId,
   depth: number,
   alpha: number,
   beta: number,
   maximizing: boolean
 ): number {
-  if (state.meta.winner !== null || depth === 0 || --nodesLeft < 0) {
-    return evaluate(state, aiPlayer);
+  if (board.winner !== null || depth === 0 || --nodesLeft < 0) {
+    return evaluate(board, aiPlayer);
   }
 
-  const actions = orderedActions(state);
-  const afterEndTurn = applyAction(state, endTurn(state.meta.currentPlayer));
-  // applyAction runs the real engine, so follow-up Actions (jumps, crushes, pickups) are included.
-  let best = minimax(afterEndTurn, aiPlayer, depth - 1, alpha, beta, !maximizing);
+  const current = board.actorTurn ?? aiPlayer;
+  const actions = orderedActions(board, config);
+  const afterEndTurn = applySafe(board, current, endTurn(), config);
+  let best = minimax(afterEndTurn, config, aiPlayer, depth - 1, alpha, beta, !maximizing);
   if (maximizing) alpha = Math.max(alpha, best);
   else beta = Math.min(beta, best);
 
   for (const action of actions) {
     if (alpha >= beta) break;
-    const next = applyAction(state, act(action.actionId, action.from, action.to));
-    const score = minimax(next, aiPlayer, depth - 1, alpha, beta, maximizing);
+    const next = applySafe(board, current, act(action.actionId, action.from, action.to), config);
+    const score = minimax(next, config, aiPlayer, depth - 1, alpha, beta, maximizing);
     if (maximizing) {
       best = Math.max(best, score);
       alpha = Math.max(alpha, best);
@@ -173,16 +165,19 @@ function minimax(
 }
 
 export function pickAction(
-  state: GameState,
-  aiPlayer: PlayerId,
+  board: Board,
+  config: GameConfig,
+  aiPlayer: ActorId,
   difficulty: Difficulty
-): PlayerAction {
+): LogAction {
   const depth = DEPTH[difficulty];
   nodesLeft = NODE_BUDGET;
-  const actions = orderedActions(state);
+  const current = board.actorTurn ?? aiPlayer;
+  const actions = orderedActions(board, config);
 
   let bestScore = minimax(
-    applyAction(state, endTurn(state.meta.currentPlayer)),
+    applySafe(board, current, endTurn(), config),
+    config,
     aiPlayer,
     depth - 1,
     -Infinity,
@@ -192,14 +187,14 @@ export function pickAction(
   let bestAction: LegalAction | null = null;
 
   for (const action of actions) {
-    const next = applyAction(state, act(action.actionId, action.from, action.to));
-    const score = minimax(next, aiPlayer, depth - 1, -Infinity, Infinity, true);
+    const next = applySafe(board, current, act(action.actionId, action.from, action.to), config);
+    const score = minimax(next, config, aiPlayer, depth - 1, -Infinity, Infinity, true);
     if (score > bestScore) {
       bestScore = score;
       bestAction = action;
     }
   }
 
-  if (!bestAction) return endTurn(aiPlayer);
+  if (!bestAction) return endTurn();
   return act(bestAction.actionId, bestAction.from, bestAction.to);
 }
