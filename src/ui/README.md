@@ -73,22 +73,25 @@ src/ui/
 - **API Client**: Fetch + EventSource (native browser)
 - **Config**: svelte.config.js for preprocessor setup
 
-### Known Issues & Next Steps
+### Implementation Status
 
-#### Build Configuration
+#### Completed ✅
 
-- Production build has a Rollup parsing issue with Svelte files in certain vite-plugin-svelte versions
-- Workaround: Use `npm run dev` for development; production build needs vite downgrade finalization
-- Dev server (`npm run dev`) works without issues
+1. **API Integration (Phase 7)**
+   - SSE stream parsing: `LogEntry` validated and applied to store
+   - Board ops applied atomically: pieces, hexes, actors, turn, phase
+   - Game state sync: mana, turn, winner extracted from board
+   - Game initialization: load summary, subscribe to stream
+   - App lifecycle: loading/error states, query param support
 
-#### Implementation Gaps (Phase 4-6)
+#### In Progress / Next (Phase 8+)
 
-1. **Board rendering** needs integration with actual Board state from engine
-2. **Legal action calculation** (targeting, range visualization)
-3. **Animation system** for piece movement, attacks, etc.
-4. **API integration** - connect SSE stream to game state updates
-5. **Action submission** - wire clicks to POST /games/{id}/log/action
-6. **Game initialization** - load game summary and replay log
+1. **Board rendering** - integrate actual `$game.board.pieces` with Board component
+2. **Legal action calculation** - use engine `getLegalActions()` for targeting
+3. **Animation system** - piece movement, attacks, deaths on board ops
+4. **Action submission** - clicks → `ClientAction` → POST → SSE
+5. **Turn timer** - countdown logic + urgency states
+6. **Keyboard shortcuts** - Space (end turn), Tab (cycle), Escape (cancel)
 
 ### How to Continue
 

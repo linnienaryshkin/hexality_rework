@@ -1,0 +1,111 @@
+:global(body) {
+  margin: 0;
+  padding: 0;
+  background: #110900;
+  background-image: radial-gradient(ellipse at 50% 0%, #2a1400 0%, #110900 70%);
+  color: #e8d5b0;
+  font-family: "Georgia", serif;
+  overflow: hidden;
+}
+
+:global(html, body) {
+  width: 100%;
+  height: 100%;
+}
+
+:global(#app) {
+  width: 100vw;
+  height: 100vh;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: #110900;
+}
+
+.mainContainer {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 160px 1fr 180px;
+  gap: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.sidebarLeft {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.boardContainer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.sidebarRight {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.loading,
+.error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: #e8d5b0;
+  font-size: 18px;
+}
+
+.error {
+  flex-direction: column;
+  gap: 16px;
+}
+
+.error button {
+  padding: 8px 16px;
+  background: #8b4513;
+  border: 1px solid #d2b48c;
+  color: #e8d5b0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.error button:hover {
+  background: #a0522d;
+}
+
+@media (max-width: 1024px) {
+  .mainContainer {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebarLeft,
+  .sidebarRight {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .app {
+    grid-template-columns: 1fr;
+  }
+
+  .mainContainer {
+    grid-template-columns: 1fr;
+  }
+
+  .sidebarLeft,
+  .sidebarRight {
+    display: none;
+  }
+}

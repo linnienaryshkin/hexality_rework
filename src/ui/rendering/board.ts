@@ -16,13 +16,9 @@ export interface HexPosition {
 // Pointy-top hexagon rendering (matching engine/hex.ts axial coords)
 const SQRT3 = Math.sqrt(3);
 
-export function calculateHexPosition(
-  q: number,
-  r: number,
-  layout: HexLayout
-): HexPosition {
-  const x = layout.size * (SQRT3 / 2 * q + SQRT3 / 2 * r);
-  const y = layout.size * (3 / 2 * r);
+export function calculateHexPosition(q: number, r: number, layout: HexLayout): HexPosition {
+  const x = layout.size * ((SQRT3 / 2) * q + (SQRT3 / 2) * r);
+  const y = layout.size * ((3 / 2) * r);
 
   return {
     x: layout.originX + x,
@@ -32,17 +28,13 @@ export function calculateHexPosition(
   };
 }
 
-export function pixelToHex(
-  x: number,
-  y: number,
-  layout: HexLayout
-): HexPosition | null {
+export function pixelToHex(x: number, y: number, layout: HexLayout): HexPosition | null {
   const relX = x - layout.originX;
   const relY = y - layout.originY;
 
   // Convert pixel coords back to hex coords (approximate due to rounding)
-  const q = (SQRT3 / 3 * relX - 1 / 3 * relY) / layout.size;
-  const r = (2 / 3 * relY) / layout.size;
+  const q = ((SQRT3 / 3) * relX - (1 / 3) * relY) / layout.size;
+  const r = ((2 / 3) * relY) / layout.size;
 
   // Round to nearest hex
   const qRound = Math.round(q);
@@ -56,12 +48,7 @@ export function pixelToHex(
   };
 }
 
-export function hexDistance(
-  q1: number,
-  r1: number,
-  q2: number,
-  r2: number
-): number {
+export function hexDistance(q1: number, r1: number, q2: number, r2: number): number {
   const s1 = -q1 - r1;
   const s2 = -q2 - r2;
   return (Math.abs(q1 - q2) + Math.abs(r1 - r2) + Math.abs(s1 - s2)) / 2;
@@ -76,10 +63,7 @@ export function getHexVertices(
   const vertices: Array<[number, number]> = [];
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 3) * i;
-    vertices.push([
-      centerX + size * Math.cos(angle),
-      centerY + size * Math.sin(angle),
-    ]);
+    vertices.push([centerX + size * Math.cos(angle), centerY + size * Math.sin(angle)]);
   }
   return vertices;
 }

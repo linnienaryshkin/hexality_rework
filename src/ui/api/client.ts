@@ -35,54 +35,38 @@ export class APIClient {
   ): Promise<() => void> {
     if (!this.gameId) throw new Error("Game ID not set");
 
-    const eventSource = new EventSource(
-      `${API_BASE}/games/${this.gameId}/log?offset=${offset}`
-    );
+    const eventSource = new EventSource(`${API_BASE}/games/${this.gameId}/log?offset=${offset}`);
 
     eventSource.addEventListener("message", (e) => {
       try {
         onMessage(JSON.parse(e.data));
       } catch (err) {
-        onError(
-          new APIError("PARSE_ERROR", String(err), 500)
-        );
+        onError(new APIError("PARSE_ERROR", String(err), 500));
       }
     });
 
     eventSource.addEventListener("error", () => {
-      onError(
-        new APIError("SSE_ERROR", "Connection lost", 500)
-      );
+      onError(new APIError("SSE_ERROR", "Connection lost", 500));
     });
 
     return () => eventSource.close();
   }
 
-  async postAction(
-    action: ClientAction,
-    offset: number
-  ): Promise<{ offset: number } | APIError> {
+  async postAction(action: ClientAction, offset: number): Promise<{ offset: number } | APIError> {
     if (!this.gameId) throw new Error("Game ID not set");
 
-    const res = await fetch(
-      `${API_BASE}/games/${this.gameId}/log/action`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "If-Match": String(offset),
-        },
-        body: JSON.stringify(action),
-      }
-    );
+    const res = await fetch(`${API_BASE}/games/${this.gameId}/log/action`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "If-Match": String(offset),
+      },
+      body: JSON.stringify(action),
+    });
 
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      return new APIError(
-        data.code || "POST_FAILED",
-        data.message || res.statusText,
-        res.status
-      );
+      return new APIError(data.code || "POST_FAILED", data.message || res.statusText, res.status);
     }
 
     return { offset: parseInt(res.headers.get("Log-Offset") || "0") };

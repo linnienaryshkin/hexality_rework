@@ -1,0 +1,43 @@
+.manaBar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid #d2b48c;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  transition: all 0.3s ease;
+}
+
+.manaBar.active {
+  border-color: #ffd700;
+  background: rgba(255, 215, 0, 0.1);
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.3);
+}
+
+.manaBar h3 {
+  margin: 0;
+  font-size: 14px;
+  color: #d2b48c;
+}
+
+.manaDisplay {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 24px;
+  font-weight: bold;
+}
+
+.manaCurrent {
+  color: #ffd700;
+}
+
+.manaSeparator {
+  color: #d2b48c;
+}
+
+.manaMax {
+  color: #d2b48c;
+}

@@ -1,0 +1,49 @@
+.actionLog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid #d2b48c;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  flex: 1;
+  min-height: 0;
+}
+
+.actionLog h3 {
+  margin: 0;
+  font-size: 14px;
+  color: #d2b48c;
+}
+
+.logContent {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.emptyLog {
+  margin: 0;
+  color: #8b7355;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.logList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logEntry {
+  padding: 4px;
+  color: #d2b48c;
+  font-size: 11px;
+  font-family: "Courier New", monospace;
+  border-bottom: 1px solid rgba(210, 180, 140, 0.2);
+  word-break: break-word;
+}
+
+.logEntry:last-child {
+  border-bottom: none;
+}

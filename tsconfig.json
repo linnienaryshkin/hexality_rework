@@ -13,9 +13,12 @@
     "outDir": "dist",
     "rootDir": "src",
     "baseUrl": ".",
+    "jsx": "react-jsx",
     "paths": {
-      "@engine": ["src/engine/index"],
-      "@api": ["src/api/index"]
+      "@engine/*": ["src/engine/*"],
+      "@engine": ["src/engine/index.ts"],
+      "@api/*": ["src/api/*"],
+      "@api": ["src/api/index.ts"]
     }
   },
   "include": ["src"]
