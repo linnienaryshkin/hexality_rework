@@ -1,30 +1,37 @@
 import { useEffect, useRef } from "react";
 import { useGameStore } from "../stores/gameStore";
+import { createBoardSvg, type RenderState } from "../rendering/renderer";
+import { type HexLayout } from "../rendering/board";
 import "./Board.css";
 
 export function Board() {
-  const svgRef = useRef<SVGSVGElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const board = useGameStore((state) => state.board);
 
-  useEffect(() => {
-    if (!svgRef.current || !board) return;
+  const layout: HexLayout = {
+    size: 30,
+    originX: 500,
+    originY: 500,
+  };
 
-    // TODO: Render board with pieces
-    // This will integrate with src/ui/rendering/board.ts
+  const renderState: RenderState = {};
+
+  useEffect(() => {
+    if (!containerRef.current || !board) return;
+
+    // Clear previous SVG
+    while (containerRef.current.firstChild) {
+      containerRef.current.removeChild(containerRef.current.firstChild);
+    }
+
+    // Create and render new SVG
+    const svg = createBoardSvg(board, layout, renderState);
+    containerRef.current.appendChild(svg);
   }, [board]);
 
   return (
-    <svg ref={svgRef} className="boardSvg" viewBox="0 0 800 600">
-      <defs>
-        <pattern id="hexPattern" x="0" y="0" width="40" height="40" patternUnits="userSpaceOnUse">
-          <circle cx="20" cy="20" r="2" fill="#444" />
-        </pattern>
-      </defs>
-      <rect width="800" height="600" fill="url(#hexPattern)" opacity="0.1" />
-      {/* Board hexes will be rendered here */}
-      <text x="400" y="300" textAnchor="middle" fill="#d2b48c">
-        Board (not yet rendered)
-      </text>
-    </svg>
+    <div ref={containerRef} className="board-container">
+      {/* SVG will be rendered here */}
+    </div>
   );
 }
