@@ -106,14 +106,19 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
 
   async createGame(creator: PublicUser, input: CreateGame): Promise<GameSummary> {
     const config = { ...DEFAULT_CONFIG, ...input.config };
-    const assigned = PLAYER_ACTORS[Math.floor(Math.random() * PLAYER_ACTORS.length)];
-    const invitedActor = PLAYER_ACTORS.find((id) => id !== assigned)!;
+    const defaultAssigned = PLAYER_ACTORS[Math.floor(Math.random() * PLAYER_ACTORS.length)];
+    const players: Record<ActorId, "self" | "invite"> = input.players
+      ? input.players
+      : Object.fromEntries(
+          PLAYER_ACTORS.map((id) => [id, id === defaultAssigned ? "self" : "invite"])
+        );
     const actors: Record<ActorId, PublicUser | null> = {};
     for (const id of PLAYER_ACTORS) {
-      actors[id] = id === assigned ? creator : null;
+      actors[id] = players[id] === "self" ? creator : null;
     }
 
-    const inviteCode = await this.uniqueInviteCode();
+    const invitedActor = PLAYER_ACTORS.find((id) => players[id] === "invite") ?? null;
+    const inviteCode = invitedActor ? await this.uniqueInviteCode() : null;
     const game: StoredGame = {
       id: generateGameId(),
       status: "waiting",
@@ -126,13 +131,25 @@ export class GamesService implements OnModuleInit, OnModuleDestroy {
       log: [],
     };
 
-    const stored = await this.gameStore.create(game);
-    await this.gameStore.createInvite({
-      code: inviteCode,
-      gameId: stored.id,
-      actor: invitedActor,
-      status: "open",
-    });
+    let stored = await this.gameStore.create(game);
+    if (inviteCode && invitedActor) {
+      await this.gameStore.createInvite({
+        code: inviteCode,
+        gameId: stored.id,
+        actor: invitedActor,
+        status: "open",
+      });
+    } else {
+      const ctx = { config, now: Date.now(), rng: Math.random };
+      const result = writeAll(EMPTY_BOARD, setup(ctx), ctx);
+      stored = (await this.gameStore.appendEntries(
+        stored.id,
+        result.entries,
+        result.board,
+        "active"
+      ))!;
+      this.clock.schedule(stored.id, result.board.turnDeadline);
+    }
     return toSummary(stored, creator.id);
   }
 

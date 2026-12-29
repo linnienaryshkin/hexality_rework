@@ -20,6 +20,26 @@ export interface UseInputHandlerState {
   isSubmitting: boolean;
 }
 
+function eventToHex(event: React.MouseEvent<SVGSVGElement>, svg: SVGSVGElement, layout: HexLayout) {
+  if (event.target instanceof Element) {
+    const hexElement = event.target.closest("[data-hex-key]");
+    const key = hexElement?.getAttribute("data-hex-key");
+    if (key) {
+      const [q, r] = key.split(",").map(Number);
+      return { q, r, x: 0, y: 0 };
+    }
+  }
+
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return null;
+
+  const point = svg.createSVGPoint();
+  point.x = event.clientX;
+  point.y = event.clientY;
+  const local = point.matrixTransform(matrix.inverse());
+  return pixelToHex(local.x, local.y, layout);
+}
+
 export function useInputHandler(
   { layout, svgRef }: UseInputHandlerProps,
   onActionComplete?: () => void
@@ -74,6 +94,9 @@ export function useInputHandler(
         useActionStore.getState().setLegalMoves(moves);
         useActionStore.getState().selectAction(null);
         useActionStore.getState().setValidTargets([]);
+      } else {
+        useActionStore.getState().setLegalMoves([]);
+        useActionStore.getState().setValidTargets([]);
       }
     },
     [board, currentPlayer]
@@ -103,14 +126,8 @@ export function useInputHandler(
 
   // Handle target selection and action submission
   const submitAction = useCallback(
-    async (targetHex: Hex) => {
-      if (
-        !board ||
-        !selectedPieceId ||
-        !selectedAction ||
-        currentPlayer === null ||
-        isSubmittingRef.current
-      ) {
+    async (actionId: AimedId, targetHex: Hex) => {
+      if (!board || !selectedPieceId || currentPlayer === null || isSubmittingRef.current) {
         return;
       }
 
@@ -124,7 +141,7 @@ export function useInputHandler(
 
         // Create the action payload
         const action = {
-          id: selectedAction,
+          id: actionId,
           from: fromHex,
           to: targetHex,
         };
@@ -141,7 +158,7 @@ export function useInputHandler(
         isSubmittingRef.current = false;
       }
     },
-    [board, selectedPieceId, selectedAction, currentPlayer, offset, onActionComplete]
+    [board, selectedPieceId, currentPlayer, offset, onActionComplete]
   );
 
   // Handle SVG click
@@ -149,14 +166,16 @@ export function useInputHandler(
     (e: React.MouseEvent<SVGSVGElement>) => {
       if (!svgRef.current || !board) return;
 
-      const rect = svgRef.current.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-
-      const hexPos = pixelToHex(x, y, layout);
+      const hexPos = eventToHex(e, svgRef.current, layout);
       if (!hexPos) return;
 
       const clickedHex: Hex = { q: hexPos.q, r: hexPos.r };
+
+      const isLegalMove = legalMoves.includes(`${clickedHex.q},${clickedHex.r}`);
+      if (selectedPieceId && isLegalMove) {
+        void submitAction("walk", clickedHex);
+        return;
+      }
 
       // If we have a selected action and valid targets, try to submit
       if (selectedAction && validTargets.length > 0) {
@@ -166,7 +185,7 @@ export function useInputHandler(
         });
 
         if (isValidTarget) {
-          submitAction(clickedHex);
+          submitAction(selectedAction, clickedHex);
           return;
         }
       }
@@ -184,7 +203,7 @@ export function useInputHandler(
         selectPiece(null);
       }
     },
-    [board, selectedAction, validTargets, layout, submitAction, selectPiece, svgRef]
+    [board, legalMoves, selectedAction, validTargets, layout, submitAction, selectPiece, svgRef]
   );
 
   // Handle SVG mouse move for hover
@@ -192,17 +211,18 @@ export function useInputHandler(
     (e: React.MouseEvent<SVGSVGElement>) => {
       if (!svgRef.current) return;
 
-      const rect = svgRef.current.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-
-      const hexPos = pixelToHex(x, y, layout);
+      const hexPos = eventToHex(e, svgRef.current, layout);
       if (!hexPos) {
-        useActionStore.getState().setHoveredHex(null);
+        if (useActionStore.getState().hoveredHex !== null) {
+          useActionStore.getState().setHoveredHex(null);
+        }
         return;
       }
 
-      useActionStore.getState().setHoveredHex(`${hexPos.q},${hexPos.r}`);
+      const key = `${hexPos.q},${hexPos.r}`;
+      if (useActionStore.getState().hoveredHex !== key) {
+        useActionStore.getState().setHoveredHex(key);
+      }
     },
     [layout, svgRef]
   );

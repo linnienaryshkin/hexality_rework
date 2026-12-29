@@ -86,26 +86,36 @@
 
 @media (max-width: 1024px) {
   .mainContainer {
-    grid-template-columns: 1fr;
-  }
-
-  .sidebarLeft,
-  .sidebarRight {
-    display: none;
+    grid-template-columns: minmax(110px, 160px) minmax(0, 1fr) minmax(110px, 180px);
+    gap: 8px;
+    padding: 8px;
   }
 }
 
 @media (max-width: 640px) {
-  .app {
-    grid-template-columns: 1fr;
-  }
-
   .mainContainer {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(76px, 22vw) minmax(0, 1fr) minmax(76px, 22vw);
+    gap: 4px;
+    padding: 4px;
   }
 
-  .sidebarLeft,
-  .sidebarRight {
-    display: none;
+  .actionLog,
+  .manaBar,
+  .timer {
+    padding: 6px;
+  }
+
+  .manaBar h3,
+  .actionLog h3 {
+    font-size: 11px;
+  }
+
+  .manaDisplay,
+  .timerValue {
+    font-size: 18px;
+  }
+
+  .timerLabel {
+    font-size: 10px;
   }
 }

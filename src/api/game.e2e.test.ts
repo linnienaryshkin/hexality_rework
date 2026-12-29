@@ -94,6 +94,18 @@ describe("Full game e2e via API", () => {
     expect(acceptRes.body.board.offset).toBeGreaterThan(0);
   });
 
+  it("creates a local-play game when both player seats are assigned to the caller", async () => {
+    const res = await req("POST", "/games", aliceToken)
+      .send({ config: {}, players: { "1": "self", "2": "self" } })
+      .expect(201);
+
+    expect(res.body.status).toBe("active");
+    expect(res.body.inviteCode).toBeNull();
+    expect(res.body.actors["1"]).toEqual(alice);
+    expect(res.body.actors["2"]).toEqual(alice);
+    expect(res.body.board.phase).toBe("playing");
+  });
+
   it("2. JSON log read and fold invariant", async () => {
     const createRes = await req("POST", "/games", aliceToken).send({ config: {} }).expect(201);
     const gameId = createRes.body.id;

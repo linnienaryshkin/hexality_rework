@@ -1,7 +1,6 @@
 /**
  * GAME: created by a USER; contains its LOG and the latest BOARD. It maps each player actor
- * of the BOARD to a USER (`actors`), which may change mid-game. Who sits where is decided by
- * the server (random), not chosen by the creator.
+ * of the BOARD to a USER (`actors`), which may change mid-game.
  */
 import { z } from "zod";
 import { ActorIdZod, BoardZod, GameConfigZod, LogEntryZod, TimestampZod } from "@engine";
@@ -42,6 +41,13 @@ export type Game = z.infer<typeof Game>;
 
 export const CreateGame = z.strictObject({
   config: GameConfigZod.partial().default({}),
+  /** Player seats controlled by the creator (`self`) or left open for an invite. */
+  players: z
+    .object({ "1": z.enum(["self", "invite"]), "2": z.enum(["self", "invite"]) })
+    .refine((players) => players["1"] === "self" || players["2"] === "self", {
+      message: "At least one player must be assigned to self",
+    })
+    .optional(),
 });
 export type CreateGame = z.input<typeof CreateGame>;
 

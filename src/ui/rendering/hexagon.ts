@@ -123,9 +123,9 @@ export function createPieceElement(
   // Piece type indicator (small letter)
   const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
   text.setAttribute("x", String(centerX));
-  text.setAttribute("y", String(centerY + 4));
+  text.setAttribute("y", String(centerY + size * 0.13));
   text.setAttribute("text-anchor", "middle");
-  text.setAttribute("font-size", "10");
+  text.setAttribute("font-size", String(size * 0.4));
   text.setAttribute("font-weight", "bold");
   text.setAttribute("fill", "#ffffff");
   text.textContent = type.substring(0, 1).toUpperCase();

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import type { CurrentUser } from "./SignIn";
 import { apiClient } from "../api/client";
 import { useGameFlowStore } from "../stores/gameFlowStore";
@@ -15,19 +16,20 @@ export function GameLobby({ user }: { user: CurrentUser }) {
     maxMana: 6,
     turnMs: 86400000,
   });
+  const [players, setPlayers] = useState<{ "1": "self" | "invite"; "2": "self" | "invite" }>({
+    "1": "self",
+    "2": "self",
+  });
 
-  const { startLoading, enterGame, setError: setFlowError } = useGameFlowStore();
+  const { setError: setFlowError } = useGameFlowStore();
+  const navigate = useNavigate();
 
   const handleJoinViaUrl = async (code: string) => {
     setLoading(true);
     setError(null);
-    startLoading(code);
-
     try {
       const gameSummary = await apiClient.acceptInvite(code);
-      const newUrl = `${window.location.origin}?gameId=${gameSummary.id}`;
-      window.history.replaceState({ gameId: gameSummary.id }, "", newUrl);
-      enterGame(gameSummary);
+      navigate(`/game?gameId=${gameSummary.id}`, { replace: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to join game";
       setError(message);
@@ -44,21 +46,15 @@ export function GameLobby({ user }: { user: CurrentUser }) {
     if (code) {
       handleJoinViaUrl(code);
     }
-  }, [startLoading, enterGame, setFlowError]);
+  }, [navigate, setFlowError]);
 
   const handleCreateGame = async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const gameSummary = await apiClient.createGame({ config: gameConfig });
-      enterGame(gameSummary);
-
-      // Show invite link to creator
-      if (gameSummary.inviteCode) {
-        const link = `${window.location.origin}?invite=${gameSummary.inviteCode}`;
-        setInviteLink(link);
-      }
+      const gameSummary = await apiClient.createGame({ config: gameConfig, players });
+      navigate(`/game?gameId=${gameSummary.id}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to create game";
       setError(message);
@@ -79,7 +75,7 @@ export function GameLobby({ user }: { user: CurrentUser }) {
 
     try {
       const gameSummary = await apiClient.acceptInvite(inviteCode.trim());
-      enterGame(gameSummary);
+      navigate(`/game?gameId=${gameSummary.id}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to join game";
       setError(message);
@@ -139,6 +135,22 @@ export function GameLobby({ user }: { user: CurrentUser }) {
 
           {!inviteLink ? (
             <div className="config-section">
+              {(["1", "2"] as const).map((actor) => (
+                <div className="config-row" key={actor}>
+                  <label htmlFor={`player-${actor}`}>Player {actor}:</label>
+                  <select
+                    id={`player-${actor}`}
+                    value={players[actor]}
+                    onChange={(e) =>
+                      setPlayers({ ...players, [actor]: e.target.value as "self" | "invite" })
+                    }
+                    disabled={loading}
+                  >
+                    <option value="self">Me (local play)</option>
+                    <option value="invite">Invite another player</option>
+                  </select>
+                </div>
+              ))}
               <div className="config-row">
                 <label>Starting Mana:</label>
                 <input

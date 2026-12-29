@@ -18,6 +18,27 @@ function createService() {
 }
 
 describe("GamesService lifecycle & invites", () => {
+  it("starts local play when both player actors are assigned to self", async () => {
+    const { store, clock, service } = createService();
+    await service.onModuleInit();
+
+    const game = await service.createGame(alice, {
+      config: {},
+      players: { "1": "self", "2": "self" },
+    });
+
+    expect(game.status).toBe("active");
+    expect(game.inviteCode).toBeNull();
+    expect(game.actors["1"]).toEqual(alice);
+    expect(game.actors["2"]).toEqual(alice);
+    expect(game.board.phase).toBe("playing");
+    expect(game.board.offset).toBeGreaterThan(0);
+    expect((await store.get(game.id))?.log.length).toBe(game.board.offset);
+
+    clock.onModuleDestroy();
+    service.onModuleDestroy();
+  });
+
   it("assigns a specific actor to the invite, emits inviteAccepted, and starts via handler", async () => {
     const { store, clock, events, service } = createService();
     await service.onModuleInit();

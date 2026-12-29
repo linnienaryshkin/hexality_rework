@@ -17,7 +17,7 @@ export interface HexPosition {
 const SQRT3 = Math.sqrt(3);
 
 export function calculateHexPosition(q: number, r: number, layout: HexLayout): HexPosition {
-  const x = layout.size * ((SQRT3 / 2) * q + (SQRT3 / 2) * r);
+  const x = layout.size * (SQRT3 * q + (SQRT3 / 2) * r);
   const y = layout.size * ((3 / 2) * r);
 
   return {
@@ -39,12 +39,21 @@ export function pixelToHex(x: number, y: number, layout: HexLayout): HexPosition
   // Round to nearest hex
   const qRound = Math.round(q);
   const rRound = Math.round(r);
+  const s = -q - r;
+  const sRound = Math.round(s);
+  const qDiff = Math.abs(qRound - q);
+  const rDiff = Math.abs(rRound - r);
+  const sDiff = Math.abs(sRound - s);
+  let nearestQ = qRound;
+  let nearestR = rRound;
+  if (qDiff > rDiff && qDiff > sDiff) nearestQ = -nearestR - sRound;
+  else if (rDiff > sDiff) nearestR = -nearestQ - sRound;
 
   return {
     x: relX,
     y: relY,
-    q: qRound,
-    r: rRound,
+    q: nearestQ,
+    r: nearestR,
   };
 }
 
@@ -62,7 +71,7 @@ export function getHexVertices(
 ): Array<[number, number]> {
   const vertices: Array<[number, number]> = [];
   for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 3) * i;
+    const angle = (Math.PI / 3) * i + Math.PI / 6;
     vertices.push([centerX + size * Math.cos(angle), centerY + size * Math.sin(angle)]);
   }
   return vertices;

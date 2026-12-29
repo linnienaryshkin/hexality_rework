@@ -44,3 +44,25 @@
   font-weight: bold;
   color: #e8d5b0;
 }
+
+.endTurnButton {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #d2b48c;
+  border-radius: 4px;
+  background: #6b3b13;
+  color: #f3dfba;
+  font: inherit;
+  font-size: 13px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.endTurnButton:hover:not(:disabled) {
+  background: #87501e;
+}
+
+.endTurnButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

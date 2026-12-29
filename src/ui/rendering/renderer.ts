@@ -27,14 +27,15 @@ export function createBoardSvg(
   svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
 
   // Calculate viewBox to fit all hexes
-  const viewBoxSize = 1000;
-  svg.setAttribute("viewBox", `0 0 ${viewBoxSize} ${viewBoxSize}`);
+  const viewBoxWidth = 1800;
+  const viewBoxHeight = 1600;
+  svg.setAttribute("viewBox", `0 0 ${viewBoxWidth} ${viewBoxHeight}`);
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
 
   // Background
   const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-  bg.setAttribute("width", String(viewBoxSize));
-  bg.setAttribute("height", String(viewBoxSize));
+  bg.setAttribute("width", String(viewBoxWidth));
+  bg.setAttribute("height", String(viewBoxHeight));
   bg.setAttribute("fill", "#1a1a1a");
   svg.appendChild(bg);
 
@@ -60,6 +61,7 @@ export function createBoardSvg(
     // Render hex
     const hexColor = getHexColor(cell.type);
     const hexElement = createHexElement(pos.x, pos.y, q, r, {
+      size: layout.size,
       fill: hexColor,
     });
     hexElement.setAttribute("data-hex-key", hexKey);

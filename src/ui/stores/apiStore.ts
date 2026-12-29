@@ -88,14 +88,15 @@ export const useAPIStore = create<APIStoreState & APIStoreActions>((set) => ({
     });
 
     try {
-      const summary = await apiClient.getGame();
+      const summary = await apiClient.getFullGame();
+      const startOffset = Math.max(initialOffset, summary.log.length);
       const gameStore = useGameStore.getState();
       const flowStore = useGameFlowStore.getState();
 
       gameStore.setGameState({
         board: summary.board,
-        log: [],
-        processed: initialOffset,
+        log: summary.log,
+        processed: startOffset,
         currentPlayer: (summary.board.actorTurn === "1" ? 0 : 1) as 0 | 1,
         mana: extractMana(summary.board),
         maxMana: extractMaxMana(summary.board),
@@ -106,9 +107,10 @@ export const useAPIStore = create<APIStoreState & APIStoreActions>((set) => ({
 
       // Update game flow state
       flowStore.enterGame(summary);
+      set((state) => ({ ...state, offset: startOffset }));
 
       unsubscribe = await apiClient.subscribeToLog(
-        initialOffset,
+        startOffset,
         (entry) => {
           const logEntry = entry as LogEntry;
 

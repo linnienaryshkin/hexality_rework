@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useGameStore } from "../stores/gameStore";
+import { useGameFlowStore } from "../stores/gameFlowStore";
 import { useActionStore } from "../stores/actionStore";
 import { createBoardSvg, type RenderState } from "../rendering/renderer";
 import { calculateHexPosition, type HexLayout } from "../rendering/board";
@@ -9,14 +10,16 @@ import "./Board.css";
 export function Board() {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const board = useGameStore((state) => state.board);
+  const liveBoard = useGameStore((state) => state.board);
+  const summaryBoard = useGameFlowStore((state) => state.gameSummary?.board ?? null);
+  const board = liveBoard ?? summaryBoard;
   const selectedPieceId = useActionStore((state) => state.selectedPieceId);
   const hoveredHex = useActionStore((state) => state.hoveredHex);
 
   const layout: HexLayout = {
-    size: 30,
-    originX: 500,
-    originY: 500,
+    size: 100,
+    originX: 900,
+    originY: 800,
   };
 
   const renderState: RenderState = {};

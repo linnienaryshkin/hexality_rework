@@ -1,4 +1,11 @@
-import type { GameSummary, ClientAction, CreateGame, InvitePreview } from "@api";
+import {
+  API_PREFIX,
+  type Game,
+  type GameSummary,
+  type ClientAction,
+  type CreateGame,
+  type InvitePreview,
+} from "@api";
 
 const API_BASE = "http://localhost:3000";
 
@@ -23,7 +30,19 @@ export class APIClient {
 
   async getGame(): Promise<GameSummary> {
     if (!this.gameId) throw new Error("Game ID not set");
-    const res = await fetch(`${API_BASE}/games/${this.gameId}`);
+    const res = await fetch(`${API_BASE}${API_PREFIX}/games/${this.gameId}`, {
+      credentials: "include",
+    });
+    if (!res.ok) throw new APIError("FETCH_FAILED", res.statusText, res.status);
+    return res.json();
+  }
+
+  async getFullGame(): Promise<Game> {
+    if (!this.gameId) throw new Error("Game ID not set");
+    const res = await fetch(`${API_BASE}${API_PREFIX}/games/${this.gameId}/log`, {
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
     if (!res.ok) throw new APIError("FETCH_FAILED", res.statusText, res.status);
     return res.json();
   }
@@ -35,9 +54,12 @@ export class APIClient {
   ): Promise<() => void> {
     if (!this.gameId) throw new Error("Game ID not set");
 
-    const eventSource = new EventSource(`${API_BASE}/games/${this.gameId}/log?offset=${offset}`);
+    const eventSource = new EventSource(
+      `${API_BASE}${API_PREFIX}/games/${this.gameId}/log?from=${offset}`,
+      { withCredentials: true }
+    );
 
-    eventSource.addEventListener("message", (e) => {
+    eventSource.addEventListener("entry", (e) => {
       try {
         onMessage(JSON.parse(e.data));
       } catch (err) {
@@ -55,12 +77,13 @@ export class APIClient {
   async postAction(action: ClientAction, offset: number): Promise<{ offset: number } | APIError> {
     if (!this.gameId) throw new Error("Game ID not set");
 
-    const res = await fetch(`${API_BASE}/games/${this.gameId}/log/action`, {
+    const res = await fetch(`${API_BASE}${API_PREFIX}/games/${this.gameId}/log/action`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "If-Match": String(offset),
       },
+      credentials: "include",
       body: JSON.stringify(action),
     });
 
@@ -73,7 +96,7 @@ export class APIClient {
   }
 
   async createGame(config?: CreateGame): Promise<GameSummary> {
-    const res = await fetch(`${API_BASE}/api/v1/games`, {
+    const res = await fetch(`${API_BASE}${API_PREFIX}/games`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -89,7 +112,7 @@ export class APIClient {
   }
 
   async getInvitePreview(code: string): Promise<InvitePreview> {
-    const res = await fetch(`${API_BASE}/api/v1/invites/${code}`, {
+    const res = await fetch(`${API_BASE}${API_PREFIX}/invites/${code}`, {
       credentials: "include",
     });
 
@@ -106,7 +129,7 @@ export class APIClient {
   }
 
   async acceptInvite(code: string): Promise<GameSummary> {
-    const res = await fetch(`${API_BASE}/api/v1/invites/${code}/accept`, {
+    const res = await fetch(`${API_BASE}${API_PREFIX}/invites/${code}/accept`, {
       method: "POST",
       credentials: "include",
     });
@@ -124,7 +147,7 @@ export class APIClient {
   }
 
   async getMe() {
-    const res = await fetch(`${API_BASE}/api/v1/me`, {
+    const res = await fetch(`${API_BASE}${API_PREFIX}/me`, {
       credentials: "include",
     });
 
