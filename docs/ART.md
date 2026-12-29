@@ -4,7 +4,7 @@ Learn [Game Design Document](./GAMEDESIGN.md) first; UI is shaped by gameplay me
 
 ## UI Architecture
 
-> UI describes how the game is presented to players: layout, information flow, and interaction feedback.
+UI is **board-first**: the hex grid is the primary interface, all state is visible, and all interactions are hex-targeted. Supporting panels (log, mana, timer) provide context and feedback without cluttering the core interaction surface. Animations and log entries explain every outcome to both players in real time.
 
 ### Gameplay Screen Layout
 
@@ -13,10 +13,10 @@ Learn [Game Design Document](./GAMEDESIGN.md) first; UI is shaped by gameplay me
 │ (menu)         Actor 1 Info: Mana                 │
 ├──────────────┬──────────────────┬─────────────────┤
 │              │                  │                 │
-│  ACTION LOG  │   BOARD          │   TIMER & INFO  │
-│              │   (Hex Grid)     │   Clock, Turn   │
-│  scrollable  │   (scrollable)   │                 │
-│  text panel  │                  │                 │
+│  ACTION LOG  │      BOARD       │      TIMER      │
+│              │    (Hex Grid)    │      Clock      │
+│  scrollable  │   (scrollable)   │      Turn       │
+│  text panel  │    (zoomable)    │    Game Phase   │
 │  one line    │                  │                 │
 │  per action  │                  │                 │
 │              │                  │                 │
@@ -279,9 +279,3 @@ When game ends, freeze board and show summary:
 - UI reads from ENGINE only; never duplicates state.
 - Animation is decorative, not required.
 - Action Log entries are deterministic from LOG entries.
-
----
-
-## Summary
-
-UI is **board-first**: the hex grid is the primary interface, all state is visible, and all interactions are hex-targeted. Supporting panels (log, mana, timer) provide context and feedback without cluttering the core interaction surface. Animations and log entries explain every outcome to both players in real time.

@@ -12,5 +12,5 @@
     "rootDir": "src"
   },
   "include": ["src/api/**/*", "src/engine/**/*", "src/storage/**/*"],
-  "exclude": ["src/web/**", "src/**/*.test.ts", "node_modules", "dist", "dist-server"]
+  "exclude": ["src/**/*.test.ts", "node_modules", "dist", "dist-server"]
 }
